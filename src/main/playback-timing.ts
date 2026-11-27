@@ -135,6 +135,7 @@ export class PlaybackTimingManager {
       this.startSession(videoId);
     }
     if (this.currentSession) {
+      if (this.currentSession.prerollInfo.hasPreroll && !info.hasPreroll) return;
       this.currentSession.prerollInfo = { ...info };
       if (info.hasPreroll) {
         this.recordMilestone("PLAYER_RESPONSE_HAS_ADS");

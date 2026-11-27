@@ -3,6 +3,7 @@ import { detectPrerollInfo } from "./preroll-detector";
 import { globalPlaybackTiming } from "./playback-timing";
 import { globalAlternatePlayer } from "./alternate-player/alternate-player";
 import type { BlockerEvent } from "../types/events";
+import { getResponseVideoId, type CapturePlaybackGuard } from "./playback-scope";
 
 export type XhrEventCallback = (event: BlockerEvent) => void;
 
@@ -16,7 +17,8 @@ export type XhrEventCallback = (event: BlockerEvent) => void;
  */
 export function installXhrInterceptor(
   targetWindow: Window = window,
-  onEvent?: XhrEventCallback
+  onEvent?: XhrEventCallback,
+  capturePlaybackGuard?: CapturePlaybackGuard
 ): () => void {
   const installKey = Symbol.for("ytclean.xhr.installed");
   const win = targetWindow as unknown as Record<symbol, boolean>;
@@ -45,20 +47,18 @@ export function installXhrInterceptor(
     (this as any).__ytclean_is_media = isMedia;
     (this as any).__ytclean_url = urlStr;
 
-    if (isPlayer) {
-      const videoId = extractVideoId(urlStr);
-      (this as any).__ytclean_video_id = videoId;
-      if (videoId) globalPlaybackTiming.startSession(videoId);
-    }
-
     return (originalOpen as Function).apply(this, [method, url, ...rest]);
   };
 
   OriginalXHR.prototype.send = function (this: XMLHttpRequest, ...args: any[]) {
     if ((this as any).__ytclean_is_player) {
-      const videoId = (this as any).__ytclean_video_id;
-      onEvent?.({ type: "PLAYER_RESPONSE_SEEN" });
-      globalPlaybackTiming.recordMilestone("PLAYER_REQUEST_STARTED", videoId);
+      const isCurrentPlayback = capturePlaybackGuard?.();
+      const videoId = extractVideoId((this as any).__ytclean_url, { body: args[0] });
+      const startedAt = Date.now();
+      if (!isCurrentPlayback) {
+        onEvent?.({ type: "PLAYER_RESPONSE_SEEN" });
+        globalPlaybackTiming.recordMilestone("PLAYER_REQUEST_STARTED", videoId);
+      }
 
       if (typeof this.addEventListener === "function") this.addEventListener(
         "loadend",
@@ -79,8 +79,12 @@ export function installXhrInterceptor(
 
             if (!parsed) return;
 
-            const resolvedVideoId =
-              videoId || parsed?.videoDetails?.videoId || undefined;
+            const resolvedVideoId = getResponseVideoId(parsed) ?? videoId;
+            if (isCurrentPlayback) {
+              if ((videoId && !isCurrentPlayback(videoId)) || !isCurrentPlayback(resolvedVideoId)) return;
+              onEvent?.({ type: "PLAYER_RESPONSE_SEEN" });
+              globalPlaybackTiming.recordMilestone("PLAYER_REQUEST_STARTED", resolvedVideoId, startedAt);
+            }
 
             globalPlaybackTiming.recordMilestone(
               "PLAYER_RESPONSE_RECEIVED",

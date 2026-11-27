@@ -3,7 +3,7 @@ import {
   validateAlternatePlayerResponse,
   extractProbeableMediaUrl
 } from "./response-validator";
-import { globalPlaybackTiming } from "../playback-timing";
+import { globalPlaybackTiming, type CandidateTimingEntry } from "../playback-timing";
 
 export interface AlternateSubstitutionResult {
   response: unknown;
@@ -89,11 +89,7 @@ export class AlternatePlayerManager {
         };
       }
 
-      try {
-        await response.body?.cancel();
-      } catch {
-        // Headers/status are sufficient for this tiny probe.
-      }
+      void response.body?.cancel().catch(() => {});
 
       return { ok: true, reason: "MEDIA_PROBE_OK" };
     } catch {
@@ -269,6 +265,13 @@ export class AlternatePlayerManager {
     const candidates = this.clientPool.getCandidates().slice(0, 4);
     if (candidates.length === 0) return null;
 
+    const session = globalPlaybackTiming.getCurrentSession();
+    const recordCandidateResult = (entry: CandidateTimingEntry) => {
+      if (globalPlaybackTiming.getCurrentSession() === session) {
+        globalPlaybackTiming.recordCandidateResult(entry);
+      }
+    };
+
     const raceController = new AbortController();
     this.activeControllers.add(raceController);
 
@@ -324,10 +327,11 @@ export class AlternatePlayerManager {
           referrerPolicy: requestContext.referrerPolicy
         });
 
+        candidateController.signal.throwIfAborted();
         if (!response.ok) {
           const duration = Date.now() - started;
           this.clientPool.markFailure(candidate.id, `HTTP_${response.status}`);
-          globalPlaybackTiming.recordCandidateResult({
+          recordCandidateResult({
             candidateId: candidate.id,
             clientName: candidate.clientName,
             durationMs: duration,
@@ -338,11 +342,12 @@ export class AlternatePlayerManager {
         }
 
         const data = await response.json();
+        candidateController.signal.throwIfAborted();
         const duration = Date.now() - started;
 
         if (!validateAlternatePlayerResponse(data, expectedVideoId)) {
           this.clientPool.markFailure(candidate.id, "INVALID_RESPONSE");
-          globalPlaybackTiming.recordCandidateResult({
+          recordCandidateResult({
             candidateId: candidate.id,
             clientName: candidate.clientName,
             durationMs: duration,
@@ -356,9 +361,10 @@ export class AlternatePlayerManager {
           candidateController.signal
         );
 
+        candidateController.signal.throwIfAborted();
         if (!probeResult.ok) {
           this.clientPool.markFailure(candidate.id, probeResult.reason);
-          globalPlaybackTiming.recordCandidateResult({
+          recordCandidateResult({
             candidateId: candidate.id,
             clientName: candidate.clientName,
             durationMs: Date.now() - started,
@@ -369,7 +375,7 @@ export class AlternatePlayerManager {
         }
 
         this.clientPool.markSuccess(candidate.id, Date.now() - started);
-        globalPlaybackTiming.recordCandidateResult({
+        recordCandidateResult({
           candidateId: candidate.id,
           clientName: candidate.clientName,
           durationMs: Date.now() - started,
@@ -383,7 +389,7 @@ export class AlternatePlayerManager {
       } catch (err) {
         const duration = Date.now() - started;
         if (candidateController.signal.aborted) {
-          globalPlaybackTiming.recordCandidateResult({
+          recordCandidateResult({
             candidateId: candidate.id,
             clientName: candidate.clientName,
             durationMs: duration,
@@ -405,7 +411,6 @@ export class AlternatePlayerManager {
       if (!winner) return null;
 
       raceController.abort();
-      globalPlaybackTiming.setSelectedCandidate(winner.candidateId, expectedVideoId);
       return winner;
     } catch {
       return null;

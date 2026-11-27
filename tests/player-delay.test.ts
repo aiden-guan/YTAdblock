@@ -1,65 +1,58 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { PlayerDelayBypassManager } from "../src/main/delay/player-delay";
+import {
+  isRequestedContent,
+  retryBufferedPlayback,
+  type WatchPlayer
+} from "../src/main/delay/player-delay";
 
-describe("PlayerDelayBypassManager", () => {
-  let manager: PlayerDelayBypassManager;
-  let container: HTMLElement;
+describe("watch startup recovery", () => {
+  let player: WatchPlayer;
+  let video: HTMLVideoElement;
+  let playVideo: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
-    manager = new PlayerDelayBypassManager();
-    container = document.createElement("div");
+    playVideo = vi.fn();
+    player = Object.assign(document.createElement("div"), {
+      getVideoData: () => ({ video_id: "watch-video" }),
+      getPlayerResponse: () => ({ videoDetails: { videoId: "watch-video", lengthSeconds: "210" } }),
+      getAdState: () => -1,
+      getPlayerState: () => 3,
+      playVideo
+    });
+    video = document.createElement("video");
+    Object.defineProperties(video, {
+      duration: { value: 210.5, configurable: true },
+      readyState: { value: 3, configurable: true },
+      HAVE_FUTURE_DATA: { value: 3 },
+      paused: { value: false, configurable: true }
+    });
   });
 
-  it("does not bypass when player is in normal content state", () => {
-    container.className = "html5-video-player";
-    const assessment = manager.assessPlayerState(container, true);
-    expect(assessment.isStuckInAdState).toBe(false);
-
-    const result = manager.bypassDelay(container, assessment);
-    expect(result.bypassed).toBe(false);
+  it("verifies the watch identity and content duration before handing off", () => {
+    expect(isRequestedContent(player, video, "watch-video")).toBe(true);
+    expect(isRequestedContent(player, video, "other-video")).toBe(false);
+    Object.defineProperty(video, "duration", { value: 15 });
+    expect(isRequestedContent(player, video, "watch-video")).toBe(false);
   });
 
-  it("identifies stuck player when ad-showing class is present with clean media", () => {
-    container.className = "html5-video-player ad-showing";
-    const video = document.createElement("video");
-    video.src = "https://rr1---sn-xxx.googlevideo.com/videoplayback?id=content";
-    Object.defineProperty(video, "duration", { value: 300 });
-    container.appendChild(video);
-
-    const assessment = manager.assessPlayerState(container, true);
-    expect(assessment.isStuckInAdState).toBe(true);
-    expect(assessment.hasAdShowingClass).toBe(true);
+  it("does not treat an active ad as content even with matching metadata", () => {
+    player.getAdState = () => 1;
+    expect(isRequestedContent(player, video, "watch-video")).toBe(false);
   });
 
-  it("bypasses delay via skip button click if present", () => {
-    container.className = "html5-video-player ad-showing";
-    const skipBtn = document.createElement("button");
-    skipBtn.className = "ytp-ad-skip-button-modern";
-    const clickSpy = vi.spyOn(skipBtn, "click");
-    container.appendChild(skipBtn);
-
-    const assessment = manager.assessPlayerState(container, true);
-    const result = manager.bypassDelay(container, assessment);
-
-    expect(result.bypassed).toBe(true);
-    expect(result.signalChanged).toBe("CLICKED_STUCK_AD_SKIP_BUTTON");
-    expect(clickSpy).toHaveBeenCalled();
+  it("nudges the native player if it reports buffering with ready media", () => {
+    retryBufferedPlayback(player, video);
+    expect(playVideo).toHaveBeenCalledOnce();
   });
 
-  it("bypasses delay via DOM class reset if no skip button exists", () => {
-    container.className = "html5-video-player ad-showing ad-interrupting";
-    const video = document.createElement("video");
-    const playSpy = vi.spyOn(video, "play").mockImplementation(() => Promise.resolve());
+  it("leaves a deliberately paused video or genuinely unbuffered media alone", () => {
     Object.defineProperty(video, "paused", { value: true });
-    container.appendChild(video);
-
-    const assessment = manager.assessPlayerState(container, true);
-    const result = manager.bypassDelay(container, assessment);
-
-    expect(result.bypassed).toBe(true);
-    expect(result.signalChanged).toBe("REMOVED_STUCK_AD_SHOWING_CLASS");
-    expect(container.classList.contains("ad-showing")).toBe(false);
-    expect(container.classList.contains("ad-interrupting")).toBe(false);
-    expect(playSpy).toHaveBeenCalled();
+    retryBufferedPlayback(player, video);
+    Object.defineProperties(video, {
+      paused: { value: false },
+      readyState: { value: 2 }
+    });
+    retryBufferedPlayback(player, video);
+    expect(playVideo).not.toHaveBeenCalled();
   });
 });

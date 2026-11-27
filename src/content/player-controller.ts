@@ -3,6 +3,8 @@ import type { AdDetectionResult } from "./ad-detector";
 
 export type ControllerEventCallback = (event: BlockerEvent) => void;
 
+const AD_TAIL_SECONDS = 0.15;
+
 export class PlayerController {
   private savedUserState: UserPlaybackState | null = null;
 
@@ -67,9 +69,14 @@ export class PlayerController {
     }
   }
 
+  public muteAd(): void {
+    const video = this.getVideoElement();
+    if (video && !video.muted) video.muted = true;
+  }
+
   public applyAccelerationAndMute(): void {
     const video = this.getVideoElement();
-    if (!video) return;
+    if (!video || video.ended) return;
 
     try {
       video.muted = true;
@@ -98,7 +105,9 @@ export class PlayerController {
     }
 
     const video = this.getVideoElement();
-    if (!video) return false;
+    if (!video || video.ended || video.seeking || video.readyState < video.HAVE_CURRENT_DATA) {
+      return false;
+    }
 
     // Explicit ad-showing is sufficient. Without it, require a high-confidence
     // modern ad UI and cap duration so an accidental content false-positive
@@ -110,32 +119,18 @@ export class PlayerController {
       return false;
     }
 
-    if (
-      Number.isFinite(video.duration) &&
-      video.duration > 0 &&
-      Number.isFinite(video.currentTime)
-    ) {
-      try {
-        video.muted = true;
-        video.playbackRate = 16;
+    const tail = video.duration - AD_TAIL_SECONDS;
+    if (!Number.isFinite(tail) || !(tail > video.currentTime)) return false;
 
-        // Set to the exact end. YouTube may clamp this internally, but doing so
-        // produces a proper media end transition more reliably than stopping one
-        // frame short on end-card ads.
-        video.currentTime = video.duration;
-
-        if (video.paused) {
-          void video.play().catch(() => {});
-        }
-
-        this.onEvent?.({ type: "AD_SEEKED" });
-        return true;
-      } catch {
-        return false;
-      }
+    try {
+      // Play a tiny tail through YouTube's native completion path. Seeking
+      // straight to duration can leave an unstarted ad waiting on its end frame.
+      video.currentTime = tail;
+      this.onEvent?.({ type: "AD_SEEKED" });
+      return true;
+    } catch {
+      return false;
     }
-
-    return false;
   }
 
   public restoreUserState(emitContentResumed = true): void {

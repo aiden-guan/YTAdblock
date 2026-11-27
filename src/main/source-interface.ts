@@ -3,7 +3,8 @@ import { installFetchInterceptor } from "./fetch-interceptor";
 import { installInitialPlayerResponseHook } from "./initial-response";
 import { installXhrInterceptor } from "./xhr-interceptor";
 import { BRIDGE_EVENT_MAIN_TO_ISOLATED } from "../config/youtube";
-import { globalPrerollShield } from "./preroll-shield";
+import { globalAlternatePlayer } from "./alternate-player/alternate-player";
+import { getPageVideoId, type CapturePlaybackGuard } from "./playback-scope";
 
 export type EventDispatcher = (event: BlockerEvent) => void;
 
@@ -16,6 +17,13 @@ export class MainWorldPlayerResponseSource implements PlayerResponseSource {
   private teardownInitial?: () => void;
   private teardownXhr?: () => void;
   private isRunning = false;
+  private navigationGeneration = 0;
+  private readonly capturePlaybackGuard: CapturePlaybackGuard = () => {
+    const generation = this.navigationGeneration;
+    return (videoId) => this.isRunning &&
+      generation === this.navigationGeneration &&
+      Boolean(videoId) && videoId === getPageVideoId(this.targetWindow.location);
+  };
 
   constructor(
     private readonly targetWindow: Window = window,
@@ -27,10 +35,6 @@ export class MainWorldPlayerResponseSource implements PlayerResponseSource {
     this.isRunning = true;
 
     const dispatch = (event: BlockerEvent) => {
-      // Visual protection must happen synchronously in MAIN world before the
-      // cross-world event handoff. This avoids document_start listener races.
-      globalPrerollShield.handleEvent(event);
-
       this.onEvent?.(event);
       try {
         // Dispatch custom event across boundary to isolated world content script
@@ -43,14 +47,20 @@ export class MainWorldPlayerResponseSource implements PlayerResponseSource {
       }
     };
 
-    this.teardownInitial = installInitialPlayerResponseHook(this.targetWindow, dispatch);
-    this.teardownFetch = installFetchInterceptor(this.targetWindow, dispatch);
-    this.teardownXhr = installXhrInterceptor(this.targetWindow, dispatch);
+    this.teardownInitial = installInitialPlayerResponseHook(this.targetWindow, dispatch, this.capturePlaybackGuard);
+    this.teardownFetch = installFetchInterceptor(this.targetWindow, dispatch, globalAlternatePlayer, this.capturePlaybackGuard);
+    this.teardownXhr = installXhrInterceptor(this.targetWindow, dispatch, this.capturePlaybackGuard);
+  }
+
+  public resetPlayback(): void {
+    this.navigationGeneration++;
+    globalAlternatePlayer.abortAllPending();
   }
 
   public stop(): void {
     if (!this.isRunning) return;
     this.isRunning = false;
+    this.resetPlayback();
 
     this.teardownFetch?.();
     this.teardownInitial?.();

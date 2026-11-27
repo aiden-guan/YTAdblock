@@ -79,7 +79,7 @@ describe("PrerollShieldController", () => {
     expect(document.documentElement.hasAttribute("ytclean-preroll-pending")).toBe(false);
   });
 
-  it("clears a confirmed preroll on verified substitution", () => {
+  it("stays covered until the substituted video starts playing", () => {
     const shield = new PrerollShieldController(document);
 
     shield.handleEvent({
@@ -94,6 +94,8 @@ describe("PrerollShieldController", () => {
       videoId: "video-a"
     });
 
+    expect(shield.isActive()).toBe(true);
+    shield.clearForContentPlayback(true);
     expect(shield.isActive()).toBe(false);
   });
 
@@ -107,8 +109,8 @@ describe("PrerollShieldController", () => {
     });
 
     shield.handleEvent({
-      type: "PLAYER_RESPONSE_SUBSTITUTED",
-      candidateId: "web-embedded",
+      type: "PREROLL_CLEARED",
+      reason: "content_resumed",
       videoId: "video-b"
     });
 

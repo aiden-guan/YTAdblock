@@ -6,7 +6,6 @@ const SOFT_WATCHDOG_MS = 12_000;
 const HARD_WATCHDOG_MS = 45_000;
 
 export type ShieldClearReason =
-  | "substituted"
   | "content_resumed"
   | "content_playing"
   | "navigation"
@@ -49,6 +48,7 @@ export class PrerollShieldController {
     this.active = true;
     this.activeVideoId = videoId;
     this.confirmedPreroll = false;
+    this.clearPoster();
     if (videoId) {
       this.applyPoster(videoId);
     }
@@ -64,8 +64,10 @@ export class PrerollShieldController {
   public armDetectedPreroll(videoId?: string): void {
     this.active = true;
     if (videoId) {
+      if (this.activeVideoId !== videoId || !this.targetDocument.documentElement?.style.getPropertyValue(POSTER_PROPERTY)) {
+        this.applyPoster(videoId);
+      }
       this.activeVideoId = videoId;
-      this.applyPoster(videoId);
     }
     this.confirmedPreroll = true;
     this.applyAttribute(true);
@@ -107,11 +109,6 @@ export class PrerollShieldController {
       return;
     }
 
-    if (event.type === "PLAYER_RESPONSE_SUBSTITUTED") {
-      this.clear("substituted", event.videoId);
-      return;
-    }
-
     if (event.type === "CONTENT_RESUMED") {
       this.clear("content_resumed");
       return;
@@ -119,9 +116,6 @@ export class PrerollShieldController {
 
     if (event.type === "PREROLL_CLEARED") {
       switch (event.reason) {
-        case "substituted":
-          this.clear("substituted", event.videoId);
-          break;
         case "content_resumed":
           this.clear("content_resumed", event.videoId);
           break;
@@ -131,6 +125,7 @@ export class PrerollShieldController {
         // Do not clear a latched shield from clean_response or navigation
         // events emitted during the SPA transition. main/index owns navigation.
         case "clean_response":
+        case "substituted":
         case "navigation":
           break;
       }
@@ -138,12 +133,10 @@ export class PrerollShieldController {
   }
 
   /**
-   * Called from the captured HTMLVideoElement "playing" event after a short
-   * settling delay. Actual content playback is a stronger clear signal than a
-   * secondary player response.
+   * Verified watch media can release a latched preroll as soon as it plays.
    */
-  public clearForContentPlayback(): void {
-    if (this.confirmedPreroll) {
+  public clearForContentPlayback(verifiedContent = false): void {
+    if (this.confirmedPreroll && !verifiedContent) {
       return;
     }
     this.clear("content_playing");

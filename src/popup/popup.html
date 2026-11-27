@@ -7,91 +7,94 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <div class="container">
-    <header class="header">
-      <div class="title-group">
-        <span class="app-name">YouTube Clean</span>
-        <span id="protection-badge" class="badge badge-on">ON</span>
+  <main class="dashboard">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true"><i></i></span>
+        <h1>YouTube Clean</h1>
       </div>
+      <button id="toggle-protection" class="protection" type="button" role="switch" aria-label="Protection" aria-checked="true">
+        <span class="status-light" aria-hidden="true"></span>
+        <span id="protection-badge">On</span>
+        <span class="switch-track" aria-hidden="true"></span>
+      </button>
     </header>
 
-    <div class="divider"></div>
-
-    <section class="metrics-section">
-      <div class="section-label">This session</div>
-      <div class="metric-row">
-        <span class="metric-label">Responses cleaned</span>
-        <span id="count-cleaned" class="metric-value">0</span>
+    <section class="hero" aria-labelledby="total-heading">
+      <div class="hero-top">
+        <div>
+          <h2 id="total-heading">Ad breaks blocked</h2>
+          <strong id="total-blocked" class="total">0</strong>
+        </div>
+        <div class="today">
+          <strong id="today-blocked">0</strong>
+          <span>Today</span>
+        </div>
       </div>
-      <div class="metric-row">
-        <span class="metric-label">Ads fallback-handled</span>
-        <span id="count-fallback" class="metric-value">0</span>
+      <div class="split-meter" aria-hidden="true">
+        <span id="meter-bypassed" class="bypassed"></span>
+        <span id="meter-skipped" class="skipped"></span>
       </div>
-      <div class="metric-row">
-        <span class="metric-label">Promotions hidden</span>
-        <span id="count-cosmetic" class="metric-value">0</span>
-      </div>
-      <div class="metric-row status-row">
-        <span class="metric-label">Status</span>
-        <span id="system-status" class="status-value status-healthy">Healthy</span>
+      <div class="hero-foot">
+        <span><i class="dot bypassed" aria-hidden="true"></i><b id="total-bypassed">0</b> bypassed</span>
+        <span><i class="dot skipped" aria-hidden="true"></i><b id="total-skipped">0</b> skipped</span>
+        <span class="all-time">All time</span>
       </div>
     </section>
 
-    <div class="divider"></div>
-
-    <div class="action-section">
-      <button id="toggle-protection" class="btn btn-primary">Protection ON</button>
-    </div>
-
-    <div class="settings-section">
-      <label class="setting-item">
-        <input type="checkbox" id="check-cosmetic" checked>
-        <span>Cosmetic filtering</span>
-      </label>
-      <label class="setting-item">
-        <input type="checkbox" id="check-debug">
-        <span>Debug logging</span>
-      </label>
-    </div>
-
-    <div class="divider"></div>
-
-    <details class="diagnostics-details" id="startup-diagnostics-card">
-      <summary class="section-label" style="cursor: pointer; margin-bottom: 6px;">
-        Playback startup &gt;
-      </summary>
-      <div class="startup-content" id="startup-content">
-        <div class="metric-row">
-          <span class="metric-label">Preroll detected</span>
-          <span id="timing-preroll" class="metric-value">No</span>
-        </div>
-        <div class="metric-row">
-          <span class="metric-label">Estimated preroll</span>
-          <span id="timing-estimated-preroll" class="metric-value">0.0s</span>
-        </div>
-        <div class="metric-row">
-          <span class="metric-label">Selected client</span>
-          <span id="timing-selected-client" class="metric-value">None</span>
-        </div>
-        <div class="metric-row">
-          <span class="metric-label">Avoided wait</span>
-          <span id="timing-avoided-wait" class="metric-value">0.0s</span>
-        </div>
-        <div class="metric-row">
-          <span class="metric-label">Suspected cause</span>
-          <span id="timing-suspected-cause" class="metric-value">NONE</span>
+    <section class="activity" aria-labelledby="activity-heading">
+      <div class="section-header">
+        <h2 id="activity-heading">Block activity</h2>
+        <div class="range" role="group" aria-label="Activity range">
+          <button type="button" data-range="7" aria-pressed="true" aria-label="Last 7 days">7D</button>
+          <button type="button" data-range="30" aria-pressed="false" aria-label="Last 30 days">30D</button>
         </div>
       </div>
+      <div class="chart">
+        <div class="chart-grid" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div id="chart-bars" class="chart-bars" role="group" aria-label="Daily ad breaks blocked. Use left and right arrow keys to browse days."></div>
+        <div id="chart-scale" class="chart-scale" aria-hidden="true"><span>2</span><span>1</span><span>0</span></div>
+      </div>
+      <div id="chart-dates" class="chart-dates" aria-hidden="true"></div>
+      <div class="day-detail" aria-live="polite">
+        <span id="chart-day">Today</span>
+        <div class="day-counts">
+          <small id="chart-split" hidden></small>
+          <strong id="chart-count">0 blocked</strong>
+        </div>
+      </div>
+    </section>
+
+    <section class="recent" aria-labelledby="recent-heading">
+      <div class="section-header recent-header">
+        <h2 id="recent-heading">Recent blocks</h2>
+        <span class="local-label"><i aria-hidden="true"></i>This device</span>
+      </div>
+      <ol id="recent-blocks" class="recent-list"></ol>
+      <p id="empty-history" class="empty">Ad breaks blocked by this version will appear here.</p>
+    </section>
+
+    <details class="settings">
+      <summary>Settings &amp; diagnostics</summary>
+      <div class="settings-body">
+        <label><span>Cosmetic filtering</span><input type="checkbox" id="check-cosmetic" checked></label>
+        <label><span>Debug logging</span><input type="checkbox" id="check-debug"></label>
+        <div class="detail-row"><span>Player status</span><strong id="system-status">No active YouTube tab</strong></div>
+        <details class="startup">
+          <summary>Playback startup</summary>
+          <dl class="startup-content">
+            <div><dt>Preroll detected</dt><dd id="timing-preroll">—</dd></div>
+            <div><dt>Estimated preroll</dt><dd id="timing-estimated-preroll">—</dd></div>
+            <div><dt>Selected client</dt><dd id="timing-selected-client">—</dd></div>
+            <div><dt>Avoided wait</dt><dd id="timing-avoided-wait">—</dd></div>
+            <div><dt>Suspected cause</dt><dd id="timing-suspected-cause">—</dd></div>
+          </dl>
+        </details>
+        <button id="btn-export-diagnostics" class="export" type="button">Export diagnostics</button>
+        <p id="export-feedback" class="export-feedback" role="status"></p>
+      </div>
     </details>
-
-    <div class="divider"></div>
-
-    <footer class="footer">
-      <button id="btn-export-diagnostics" class="btn btn-secondary">Export Diagnostics &gt;</button>
-      <div id="export-feedback" class="export-feedback" style="display: none;"></div>
-    </footer>
-  </div>
-
+  </main>
   <script src="popup.js"></script>
 </body>
 </html>

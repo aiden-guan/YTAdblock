@@ -1,4 +1,4 @@
-import { NAVIGATION_EVENTS } from "../config/youtube";
+import { FALLBACK_EVENT, NAVIGATION_EVENTS } from "../config/youtube";
 import type { BlockerEvent } from "../types/events";
 import type { PageAdapter } from "./adapters/base";
 import { WatchAdapter } from "./adapters/watch";
@@ -144,7 +144,7 @@ export class NavigationManager {
   const emitEvent = (event: BlockerEvent) => {
     try {
       window.dispatchEvent(
-        new CustomEvent("ytclean:fallback-event", { detail: event })
+        new CustomEvent(FALLBACK_EVENT, { detail: event })
       );
     } catch {
       // Ignore boundary errors

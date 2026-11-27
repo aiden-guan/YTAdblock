@@ -9,6 +9,7 @@ import {
 } from "./alternate-player/alternate-player";
 import { mergeCleanPlaybackData } from "./alternate-player/response-merger";
 import type { BlockerEvent } from "../types/events";
+import { getResponseVideoId, type CapturePlaybackGuard } from "./playback-scope";
 
 export type EventCallback = (event: BlockerEvent) => void;
 
@@ -105,7 +106,8 @@ export function extractVideoId(
   init?: RequestInit,
   data?: any
 ): string | undefined {
-  if (data?.videoDetails?.videoId) return data.videoDetails.videoId;
+  const responseVideoId = getResponseVideoId(data);
+  if (responseVideoId) return responseVideoId;
 
   try {
     const url = new URL(urlStr, "https://www.youtube.com");
@@ -207,17 +209,28 @@ export async function handleFetchResponse(
   onEvent?: EventCallback,
   requestPayload?: any,
   alternateManager: AlternatePlayerManager = globalAlternatePlayer,
-  requestContext?: OriginalPlayerRequestContext
+  requestContext?: OriginalPlayerRequestContext,
+  isCurrentPlayback?: ReturnType<CapturePlaybackGuard>
 ): Promise<Response> {
   if (!isPlayerEndpoint(urlStr)) return originalResponse;
 
-  onEvent?.({ type: "PLAYER_RESPONSE_SEEN" });
+  if (!isCurrentPlayback) onEvent?.({ type: "PLAYER_RESPONSE_SEEN" });
 
   if (!originalResponse.ok) return originalResponse;
 
   try {
     const data = await originalResponse.clone().json();
-    const videoId = data?.videoDetails?.videoId || extractVideoId(urlStr, undefined, data);
+    const requestVideoId = typeof requestPayload?.videoId === "string"
+      ? requestPayload.videoId
+      : extractVideoId(urlStr);
+    const videoId = getResponseVideoId(data) ?? requestVideoId;
+
+    if (isCurrentPlayback) {
+      if ((requestVideoId && !isCurrentPlayback(requestVideoId)) || !isCurrentPlayback(videoId)) {
+        return originalResponse;
+      }
+      onEvent?.({ type: "PLAYER_RESPONSE_SEEN" });
+    }
 
     if (videoId) {
       globalPlaybackTiming.recordMilestone("PLAYER_RESPONSE_RECEIVED", videoId);
@@ -254,12 +267,15 @@ export async function handleFetchResponse(
         requestPayload,
         videoId,
         effectiveRequestContext,
-        1200
+        800
       );
+
+      if (isCurrentPlayback && !isCurrentPlayback(videoId)) return originalResponse;
 
       if (alternateResult) {
         const cleanMerged = mergeCleanPlaybackData(data, alternateResult.response);
 
+        globalPlaybackTiming.setSelectedCandidate(alternateResult.candidateId, videoId);
         globalPlaybackTiming.recordMilestone("PLAYER_RESPONSE_RETURNED_TO_YOUTUBE", videoId);
 
         onEvent?.({
@@ -301,7 +317,8 @@ export async function handleFetchResponse(
 export function installFetchInterceptor(
   targetWindow: Window = window,
   onEvent?: EventCallback,
-  alternateManager: AlternatePlayerManager = globalAlternatePlayer
+  alternateManager: AlternatePlayerManager = globalAlternatePlayer,
+  capturePlaybackGuard?: CapturePlaybackGuard
 ): () => void {
   const installKey = Symbol.for("ytclean.fetch.installed");
   const win = targetWindow as unknown as Record<symbol, boolean>;
@@ -341,26 +358,27 @@ export function installFetchInterceptor(
     }
 
     const playerRequest = isPlayerEndpoint(urlStr);
-    const requestContext = playerRequest
-      ? snapshotPlayerRequestContext(input, init, targetWindow)
-      : undefined;
+    if (!playerRequest) return boundFetch(input, init);
+    const isCurrentPlayback = capturePlaybackGuard?.();
+    const requestContext = snapshotPlayerRequestContext(input, init, targetWindow);
 
     // Start cloning the body BEFORE native fetch consumes a Request object, but
     // do not delay the original YouTube request while the clone is being parsed.
-    const payloadPromise = playerRequest
-      ? capturePlayerRequestPayload(input, init)
-      : Promise.resolve(null);
+    const payloadPromise = capturePlayerRequestPayload(input, init);
 
-    if (playerRequest) {
-      const videoId = extractVideoId(urlStr, init);
-      if (videoId) {
-        globalPlaybackTiming.startSession(videoId);
-        globalPlaybackTiming.recordMilestone("PLAYER_REQUEST_STARTED", videoId);
-      }
+    const startedAt = Date.now();
+    const videoId = extractVideoId(urlStr, init);
+    if (videoId && (!isCurrentPlayback || isCurrentPlayback(videoId))) {
+      globalPlaybackTiming.recordMilestone("PLAYER_REQUEST_STARTED", videoId, startedAt);
     }
 
     const response = await boundFetch(input, init);
     const payload = await payloadPromise;
+    const payloadVideoId = typeof payload?.videoId === "string" ? payload.videoId : undefined;
+    if (payloadVideoId && isCurrentPlayback && !isCurrentPlayback(payloadVideoId)) return response;
+    if (payloadVideoId && !videoId) {
+      globalPlaybackTiming.recordMilestone("PLAYER_REQUEST_STARTED", payloadVideoId, startedAt);
+    }
 
     return handleFetchResponse(
       response,
@@ -368,7 +386,8 @@ export function installFetchInterceptor(
       onEvent,
       payload,
       alternateManager,
-      requestContext
+      requestContext,
+      isCurrentPlayback
     );
   };
 

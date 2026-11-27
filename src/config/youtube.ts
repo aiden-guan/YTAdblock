@@ -110,6 +110,7 @@ export const COSMETIC_ATTRIBUTE_DISABLED = "ytclean-cosmetic-disabled";
 export const GLOBAL_INSTALL_KEY = Symbol.for("ytclean.installed");
 export const BRIDGE_EVENT_MAIN_TO_ISOLATED = "ytclean:main-event";
 export const BRIDGE_EVENT_ISOLATED_TO_MAIN = "ytclean:isolated-command";
+export const FALLBACK_EVENT = "ytclean:fallback-event";
 
 export const HEALTH_CONFIG = {
   maxErrorsInWindow: 3,

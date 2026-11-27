@@ -1,196 +1,142 @@
-import type {
-  TelemetryCounters,
-  ExtensionSettings,
-  DiagnosticsExportReport
-} from "../types/events";
+import type { ExtensionSettings, DiagnosticsExportReport } from "../types/events";
 import { DEFAULT_SETTINGS, DEFAULT_COUNTERS } from "../types/events";
+import { ACTIVITY_STORAGE_KEY, EMPTY_ACTIVITY } from "../activity/history";
+import { ActivityView } from "./activity-view";
+
+const SETTINGS_KEY = "ytclean_settings";
+
+function element<T extends HTMLElement = HTMLElement>(id: string): T {
+  return document.getElementById(id) as T;
+}
 
 document.addEventListener("DOMContentLoaded", async () => {
-  const badgeEl = document.getElementById("protection-badge") as HTMLElement;
-  const countCleanedEl = document.getElementById("count-cleaned") as HTMLElement;
-  const countFallbackEl = document.getElementById("count-fallback") as HTMLElement;
-  const countCosmeticEl = document.getElementById("count-cosmetic") as HTMLElement;
-  const statusEl = document.getElementById("system-status") as HTMLElement;
-  const toggleProtectionBtn = document.getElementById("toggle-protection") as HTMLButtonElement;
-  const checkCosmetic = document.getElementById("check-cosmetic") as HTMLInputElement;
-  const checkDebug = document.getElementById("check-debug") as HTMLInputElement;
-  const exportBtn = document.getElementById("btn-export-diagnostics") as HTMLButtonElement;
-  const feedbackEl = document.getElementById("export-feedback") as HTMLElement;
+  const protection = element<HTMLButtonElement>("toggle-protection");
+  const checkCosmetic = element<HTMLInputElement>("check-cosmetic");
+  const checkDebug = element<HTMLInputElement>("check-debug");
+  const status = element("system-status");
+  const feedback = element("export-feedback");
+  const activity = new ActivityView();
 
-  const timingPrerollEl = document.getElementById("timing-preroll") as HTMLElement;
-  const timingEstimatedPrerollEl = document.getElementById("timing-estimated-preroll") as HTMLElement;
-  const timingSelectedClientEl = document.getElementById("timing-selected-client") as HTMLElement;
-  const timingAvoidedWaitEl = document.getElementById("timing-avoided-wait") as HTMLElement;
-  const timingSuspectedCauseEl = document.getElementById("timing-suspected-cause") as HTMLElement;
+  let settings = { ...DEFAULT_SETTINGS };
+  let activeTabId: number | undefined;
+  let feedbackTimer: ReturnType<typeof setTimeout>;
 
-  let currentSettings: ExtensionSettings = { ...DEFAULT_SETTINGS };
-  let activeTabId: number | null = null;
-
-  // 1. Get active tab
-  if (typeof chrome !== "undefined" && chrome.tabs && chrome.tabs.query) {
-    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tabs.length > 0 && tabs[0].id) {
-      activeTabId = tabs[0].id;
-    }
-  }
-
-  // 2. Fetch live status from content bridge
-  async function refreshStatus() {
-    let responded = false;
-    if (activeTabId !== null && typeof chrome !== "undefined" && chrome.tabs && chrome.tabs.sendMessage) {
-      try {
-        const response = await chrome.tabs.sendMessage(activeTabId, { type: "GET_STATUS" });
-        if (response) {
-          updateUI(response.counters, response.settings, response.health, response.startupDiagnostics);
-          responded = true;
-        }
-      } catch {
-        // Tab may not be YouTube or script not yet ready
-      }
-    }
-
-    if (!responded && typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-      const stored = await chrome.storage.local.get(["ytclean_settings"]);
-      const settings = stored?.ytclean_settings || DEFAULT_SETTINGS;
-      updateUI(
-        { ...DEFAULT_COUNTERS },
-        settings,
-        { isDegraded: false, recentErrorCount: 0 }
-      );
-    }
-  }
-
-  function updateUI(
-    counters: TelemetryCounters,
-    settings: ExtensionSettings,
-    health: { isDegraded: boolean; recentErrorCount: number },
-    startupDiagnostics?: { lastSession?: any; history?: any[] }
-  ) {
-    currentSettings = { ...settings };
-
-    // Badge & Toggle button
-    if (settings.protectionEnabled) {
-      badgeEl.textContent = "ON";
-      badgeEl.className = "badge badge-on";
-      toggleProtectionBtn.textContent = "Protection ON";
-      toggleProtectionBtn.className = "btn btn-primary";
-    } else {
-      badgeEl.textContent = "OFF";
-      badgeEl.className = "badge badge-off";
-      toggleProtectionBtn.textContent = "Protection OFF";
-      toggleProtectionBtn.className = "btn btn-primary btn-disabled";
-    }
-
-    // Checkboxes
+  function renderSettings() {
+    protection.setAttribute("aria-checked", String(settings.protectionEnabled));
+    element("protection-badge").textContent = settings.protectionEnabled ? "On" : "Off";
     checkCosmetic.checked = settings.cosmeticFilteringEnabled;
     checkDebug.checked = settings.debugLoggingEnabled;
+  }
 
-    // Counters
-    countCleanedEl.textContent = String(counters.playerResponsesSanitized);
-    countFallbackEl.textContent = String(counters.adsFallbackHandled);
-    countCosmeticEl.textContent = String(counters.promotedElementsHidden);
-
-    // Status
-    if (health.isDegraded) {
-      statusEl.textContent = "Degraded";
-      statusEl.className = "status-value status-degraded";
-    } else {
-      statusEl.textContent = "Healthy";
-      statusEl.className = "status-value status-healthy";
-    }
-
-    // Startup timing diagnostics
-    if (startupDiagnostics?.lastSession) {
-      const session = startupDiagnostics.lastSession;
-      timingPrerollEl.textContent = session.prerollInfo?.hasPreroll ? "YES" : "No";
-      timingEstimatedPrerollEl.textContent = session.prerollInfo?.estimatedDurationMs
-        ? `${(session.prerollInfo.estimatedDurationMs / 1000).toFixed(1)}s`
-        : "0.0s";
-      timingSelectedClientEl.textContent = session.selectedCandidate || "None";
-      timingAvoidedWaitEl.textContent = session.avoidedPrerollWaitMs
-        ? `~${(session.avoidedPrerollWaitMs / 1000).toFixed(1)}s`
-        : "0.0s";
-      timingSuspectedCauseEl.textContent = session.suspectedCause || "NONE";
+  async function saveSettings(updated: Partial<ExtensionSettings>) {
+    const previous = settings;
+    const next = { ...settings, ...updated };
+    settings = next;
+    renderSettings();
+    try {
+      await chrome.storage.local.set({ [SETTINGS_KEY]: next });
+    } catch {
+      settings = previous;
+      renderSettings();
+      feedback.textContent = "Chrome couldn’t save this setting.";
     }
   }
 
-  async function saveAndSyncSettings(newSettings: Partial<ExtensionSettings>) {
-    const updated = { ...currentSettings, ...newSettings };
-    currentSettings = updated;
+  async function loadTabStatus() {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      activeTabId = tab?.id;
+      if (activeTabId === undefined) return;
+      const response = await chrome.tabs.sendMessage(activeTabId, { type: "GET_STATUS" });
+      if (!response) return;
+      status.textContent = response.health?.isDegraded ? "Degraded" : "Healthy";
 
-    if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-      await chrome.storage.local.set({ ytclean_settings: updated });
+      const session = response.startupDiagnostics?.lastSession;
+      if (!session) return;
+      element("timing-preroll").textContent = session.prerollInfo?.hasPreroll ? "Yes" : "No";
+      element("timing-estimated-preroll").textContent = seconds(session.prerollInfo?.estimatedDurationMs);
+      element("timing-selected-client").textContent = session.selectedCandidate || "—";
+      element("timing-avoided-wait").textContent = seconds(session.avoidedPrerollWaitMs);
+      element("timing-suspected-cause").textContent = session.suspectedCause === "NONE"
+        ? "None"
+        : session.suspectedCause?.toLowerCase().replaceAll("_", " ") ?? "—";
+    } catch {
+      // The active tab may not have a YouTube content script.
     }
-
-    if (activeTabId !== null && typeof chrome !== "undefined" && chrome.tabs && chrome.tabs.sendMessage) {
-      try {
-        await chrome.tabs.sendMessage(activeTabId, {
-          type: "UPDATE_SETTINGS",
-          settings: updated
-        });
-      } catch {
-        // Tab not responding
-      }
-    }
-
-    refreshStatus();
   }
 
-  // Event Listeners
-  toggleProtectionBtn.addEventListener("click", () => {
-    saveAndSyncSettings({ protectionEnabled: !currentSettings.protectionEnabled });
+  protection.addEventListener("click", () => {
+    void saveSettings({ protectionEnabled: !settings.protectionEnabled });
   });
-
   checkCosmetic.addEventListener("change", () => {
-    saveAndSyncSettings({ cosmeticFilteringEnabled: checkCosmetic.checked });
+    void saveSettings({ cosmeticFilteringEnabled: checkCosmetic.checked });
   });
-
   checkDebug.addEventListener("change", () => {
-    saveAndSyncSettings({ debugLoggingEnabled: checkDebug.checked });
+    void saveSettings({ debugLoggingEnabled: checkDebug.checked });
   });
 
-  exportBtn.addEventListener("click", async () => {
-    let report: DiagnosticsExportReport | null = null;
-
-    if (activeTabId !== null && typeof chrome !== "undefined" && chrome.tabs && chrome.tabs.sendMessage) {
+  element("btn-export-diagnostics").addEventListener("click", async () => {
+    let report: DiagnosticsExportReport | undefined;
+    if (activeTabId !== undefined) {
       try {
         report = await chrome.tabs.sendMessage(activeTabId, { type: "EXPORT_DIAGNOSTICS" });
       } catch {
-        // Fallback below
+        // Export the extension's local settings when no YouTube tab responds.
       }
     }
+    report ??= {
+      extensionVersion: chrome.runtime.getManifest().version,
+      userAgent: navigator.userAgent,
+      url: "",
+      pageType: "other",
+      counters: { ...DEFAULT_COUNTERS },
+      settings: { ...settings },
+      health: { isDegraded: false, recentErrorCount: 0 },
+      recentEvents: []
+    };
 
-    if (!report) {
-      report = {
-        extensionVersion: "1.0.0",
-        userAgent: navigator.userAgent,
-        url: "",
-        pageType: "other",
-        counters: { ...DEFAULT_COUNTERS },
-        settings: currentSettings,
-        health: { isDegraded: false, recentErrorCount: 0 },
-        recentEvents: []
-      };
-    }
-
-    const jsonStr = JSON.stringify(report, null, 2);
+    const json = JSON.stringify(report, null, 2);
+    clearTimeout(feedbackTimer);
     try {
-      await navigator.clipboard.writeText(jsonStr);
-      feedbackEl.textContent = "Report copied to clipboard!";
-      feedbackEl.style.display = "block";
-      setTimeout(() => { feedbackEl.style.display = "none"; }, 3000);
+      await navigator.clipboard.writeText(json);
+      feedback.textContent = "Diagnostics copied.";
     } catch {
-      // Download fallback
-      const blob = new Blob([jsonStr], { type: "application/json" });
+      const blob = new Blob([json], { type: "application/json" });
       const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `ytclean-diagnostics-${Date.now()}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `ytclean-diagnostics-${Date.now()}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1_000);
+      feedback.textContent = "Diagnostics downloaded.";
+    }
+    feedbackTimer = setTimeout(() => { feedback.textContent = ""; }, 3_000);
+  });
+
+  void loadTabStatus();
+  activity.update(EMPTY_ACTIVITY);
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local") return;
+    if (changes[SETTINGS_KEY]) {
+      settings = { ...DEFAULT_SETTINGS, ...changes[SETTINGS_KEY].newValue };
+      renderSettings();
+    }
+    if (changes[ACTIVITY_STORAGE_KEY]) {
+      activity.update(changes[ACTIVITY_STORAGE_KEY].newValue ?? EMPTY_ACTIVITY);
     }
   });
 
-  // Initial load
-  refreshStatus();
+  try {
+    const stored = await chrome.storage.local.get([SETTINGS_KEY, ACTIVITY_STORAGE_KEY]);
+    settings = { ...DEFAULT_SETTINGS, ...stored[SETTINGS_KEY] };
+    renderSettings();
+    activity.update(stored[ACTIVITY_STORAGE_KEY] ?? EMPTY_ACTIVITY);
+  } catch {
+    element("empty-history").textContent = "Chrome couldn’t read your activity.";
+  }
 });
+
+function seconds(milliseconds?: number): string {
+  return milliseconds === undefined ? "—" : `${(milliseconds / 1000).toFixed(1)}s`;
+}

@@ -18,6 +18,10 @@ describe("PlaybackStateMachine", () => {
 
     videoEl = document.createElement("video");
     Object.defineProperty(videoEl, "duration", { value: 60, writable: true });
+    Object.defineProperties(videoEl, {
+      readyState: { value: 3, configurable: true },
+      HAVE_CURRENT_DATA: { value: 2 }
+    });
     videoEl.currentTime = 10;
     videoEl.volume = 0.37;
     videoEl.muted = false;
@@ -121,8 +125,7 @@ describe("PlaybackStateMachine", () => {
     expect(sm.getState()).toBe("CONFIRMED_AD");
     expect(videoEl.muted).toBe(true);
     expect(videoEl.playbackRate).toBe(16);
-    // Confirmed ads are driven to the exact media end.
-    expect(videoEl.currentTime).toBeCloseTo(60, 2);
+    expect(videoEl.currentTime).toBeCloseTo(59.85, 2);
   });
 
   it("falls back to media completion when a synthetic skip click is ignored", () => {
@@ -152,13 +155,42 @@ describe("PlaybackStateMachine", () => {
 
     vi.advanceTimersByTime(80);
 
-    expect(videoEl.currentTime).toBeCloseTo(60, 2);
+    expect(videoEl.currentTime).toBeCloseTo(59.85, 2);
     expect(emittedEvents).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ type: "SKIP_CLICKED" }),
         expect.objectContaining({ type: "AD_SEEKED" })
       ])
     );
+  });
+
+  it("allows the ad to decode before seeking and restores settings as soon as new media plays", () => {
+    const sm = new PlaybackStateMachine(playerEl);
+    Object.defineProperty(videoEl, "readyState", { value: 1 });
+    playerEl.classList.add("ad-showing");
+    sm.attachObserver();
+
+    expect(videoEl.muted).toBe(true);
+    expect(videoEl.currentTime).toBe(10);
+
+    Object.defineProperty(videoEl, "readyState", { value: 3 });
+    videoEl.dispatchEvent(new Event("canplay"));
+    expect(videoEl.currentTime).toBeCloseTo(59.85, 2);
+
+    playerEl.classList.remove("ad-showing");
+    sm.update();
+    expect(sm.getState()).toBe("RECOVERING");
+
+    Object.defineProperties(videoEl, {
+      duration: { value: 240 },
+      paused: { value: false }
+    });
+    videoEl.dispatchEvent(new Event("playing"));
+
+    expect(sm.getState()).toBe("CONTENT");
+    expect(videoEl.muted).toBe(false);
+    expect(videoEl.playbackRate).toBe(1.5);
+    sm.destroy();
   });
 
   it("recognizes the modern end-card without relying on ad-showing class", () => {

@@ -13,6 +13,27 @@ export class PlaybackStateMachine {
   private postClickVerifyTimer: ReturnType<typeof setTimeout> | null = null;
   private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
   private observer: MutationObserver | null = null;
+  private adMedia: { video: HTMLVideoElement; source: string; duration: number } | null = null;
+
+  private readonly onMediaEvent = (event: Event): void => {
+    const video = this.controller.getVideoElement();
+    if (!video || event.target !== video) return;
+
+    if (event.type === "playing" && this.adMedia) {
+      const { video: adVideo, source, duration } = this.adMedia;
+      const switchedMedia = video !== adVideo ||
+        (video.currentSrc && video.currentSrc !== source) ||
+        (Number.isFinite(duration) && Math.abs(video.duration - duration) > 0.25);
+
+      if (switchedMedia && !video.paused && !video.ended &&
+          video.readyState >= video.HAVE_CURRENT_DATA && !detectAdSignals(this.playerElement).isConfirmedAd) {
+        this.completeRecovery();
+        return;
+      }
+    }
+
+    this.update();
+  };
 
   constructor(
     private readonly playerElement: HTMLElement,
@@ -98,23 +119,27 @@ export class PlaybackStateMachine {
       signals: detection.signals.map((s) => s.detail)
     });
 
-    this.controller.snapshotUserState();
     this.attemptAdCompletion(detection);
     this.startShortLivedTimer();
   }
 
   private attemptAdCompletion(detection: AdDetectionResult): void {
     this.controller.snapshotUserState();
-    this.controller.applyAccelerationAndMute();
+    const video = this.controller.getVideoElement();
+    if (video && Number.isFinite(video.duration) && video.duration > 0) {
+      this.adMedia = { video, source: video.currentSrc, duration: video.duration };
+    }
+    this.controller.muteAd();
 
-    const clickAttempted = this.controller.tryClickSkipButton(detection);
+    if (this.postClickVerifyTimer !== null) return;
 
-    if (!clickAttempted) {
-      this.controller.trySeekToEndOfAd(detection);
+    if (this.controller.tryClickSkipButton(detection)) {
+      this.schedulePostClickVerification();
       return;
     }
 
-    this.schedulePostClickVerification();
+    this.controller.applyAccelerationAndMute();
+    this.controller.trySeekToEndOfAd(detection);
   }
 
   private schedulePostClickVerification(): void {
@@ -168,6 +193,7 @@ export class PlaybackStateMachine {
     this.stopShortLivedTimer();
     this.clearPostClickVerification();
     this.cancelRecoveryTimer();
+    this.adMedia = null;
 
     this.controller.restoreUserState();
     this.onEvent?.({
@@ -231,10 +257,15 @@ export class PlaybackStateMachine {
       subtree: true
     });
 
+    this.playerElement.addEventListener("canplay", this.onMediaEvent, true);
+    this.playerElement.addEventListener("playing", this.onMediaEvent, true);
+
     this.update();
   }
 
   public detachObserver(): void {
+    this.playerElement.removeEventListener("canplay", this.onMediaEvent, true);
+    this.playerElement.removeEventListener("playing", this.onMediaEvent, true);
     if (this.observer) {
       this.observer.disconnect();
       this.observer = null;
@@ -245,6 +276,7 @@ export class PlaybackStateMachine {
   }
 
   public resetForNavigation(): void {
+    this.adMedia = null;
     this.stopShortLivedTimer();
     this.clearPostClickVerification();
     this.cancelRecoveryTimer();
@@ -258,6 +290,7 @@ export class PlaybackStateMachine {
 
   public destroy(): void {
     this.detachObserver();
+    this.adMedia = null;
 
     if (this.state === "CONFIRMED_AD" || this.state === "RECOVERING") {
       this.controller.restoreUserState(false);

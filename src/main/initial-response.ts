@@ -1,6 +1,7 @@
 import { detectPrerollInfo } from "./preroll-detector";
 import { globalPlaybackTiming } from "./playback-timing";
 import type { BlockerEvent } from "../types/events";
+import { getResponseVideoId, type CapturePlaybackGuard } from "./playback-scope";
 
 export type InitialResponseEventCallback = (event: BlockerEvent) => void;
 
@@ -15,7 +16,8 @@ export type InitialResponseEventCallback = (event: BlockerEvent) => void;
  */
 export function installInitialPlayerResponseHook(
   targetWindow: Window = window,
-  onEvent?: InitialResponseEventCallback
+  onEvent?: InitialResponseEventCallback,
+  capturePlaybackGuard?: CapturePlaybackGuard
 ): () => void {
   const hookSymbol = Symbol.for("ytclean.initialResponse.installed");
   const win = targetWindow as unknown as Record<symbol, boolean> & {
@@ -27,7 +29,8 @@ export function installInitialPlayerResponseHook(
   const observeResponseValue = (value: unknown): unknown => {
     if (value === null || typeof value !== "object") return value;
 
-    const videoId = (value as any)?.videoDetails?.videoId;
+    const videoId = getResponseVideoId(value);
+    if (capturePlaybackGuard && !capturePlaybackGuard()(videoId)) return value;
     const prerollInfo = detectPrerollInfo(value);
 
     if (videoId) {
