@@ -1,6 +1,7 @@
 {
   "name": "ytclean",
   "version": "1.2.0",
+  "license": "MIT",
   "description": "High-fidelity, transparent YouTube ad prevention and playback preservation MV3 extension",
   "scripts": {
     "build": "node build.mjs",

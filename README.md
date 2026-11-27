@@ -1,8 +1,8 @@
 # YouTube Clean
 
-A Chromium extension that blocks YouTube ad breaks inside the native player, with a recovery path for prerolls that leave playback spinning at 0:00.
+An open-source Chromium extension that blocks YouTube ad breaks inside the native player, with a recovery path for prerolls that leave playback spinning at 0:00. The source is available under the [MIT License](LICENSE).
 
-[Install locally](#install-locally) · [How it works](#architecture) · [Changelog](CHANGELOG.md)
+[Download the ZIP](https://github.com/aiden-guan/YTAdblock/releases/latest/download/youtube-clean.zip) · [Install](#install) · [How it works](#architecture) · [Changelog](CHANGELOG.md)
 
 <img src="assets/readme/dashboard.png" width="480" alt="YouTube Clean extension popup with lifetime and daily block totals, a seven-day stacked bar chart, and recent blocks.">
 
@@ -17,9 +17,19 @@ A preroll can tie up playback even after its ad metadata is removed. YouTube Cle
 | **Preroll recovery.** Prepares a clean session while an eligible watch page starts. | **7-day and 30-day charts.** Inspect daily totals and see how many prerolls were bypassed and ad breaks skipped. |
 | **Native fallback.** Uses YouTube's skip control when available, then mutes and completes confirmed ad media. | **Recent blocks.** View timestamps and lifetime totals stored in the current Chrome profile. |
 
-## Install locally
+## Install
 
-Use Chrome or Chromium **111 or later** and Node.js **22**, the version used by CI.
+Use Chrome or Chromium **111 or later**.
+
+1. [Download `youtube-clean.zip`](https://github.com/aiden-guan/YTAdblock/releases/latest/download/youtube-clean.zip) and extract it to a folder you want to keep.
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Choose **Load unpacked** and select the extracted folder containing `manifest.json`.
+
+Open YouTube and select **YouTube Clean** from Chrome’s Extensions menu to check protection and view your activity. To update, replace the files in the same folder with the new release, select **Reload** on the extension card, and refresh open YouTube tabs. Using the same folder preserves your settings and activity.
+
+### Build from source
+
+Use Node.js **22**, the version used by CI.
 
 ```bash
 git clone https://github.com/aiden-guan/YTAdblock.git
@@ -28,11 +38,7 @@ npm install
 npm run build
 ```
 
-1. Open `chrome://extensions` and turn on **Developer mode**.
-2. Choose **Load unpacked** and select the repository's `dist` directory.
-3. Open YouTube. Use the **YouTube Clean** extension popover to change protection, inspect block activity, or export playback diagnostics.
-
-After rebuilding, select **Reload** on the extension card and refresh any open YouTube tabs. The popup stores settings through `chrome.storage.local`. Setup requires only the build and the browser.
+Follow the same **Load unpacked** steps and select the repository's `dist` directory. After rebuilding, reload the extension and refresh open YouTube tabs.
 
 ## Architecture
 

@@ -18,6 +18,7 @@ function ensureDirs() {
 function copyStaticFiles() {
   ensureDirs();
   fs.copyFileSync("manifest.json", path.join(distDir, "manifest.json"));
+  fs.copyFileSync("LICENSE", path.join(distDir, "LICENSE"));
   fs.copyFileSync(
     path.join("src", "styles", "cosmetic.css"),
     path.join(distDir, "cosmetic.css")

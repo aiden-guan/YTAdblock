@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased] - 2026-11-27
+## [1.2.0] - 2026-11-27
 
 YouTube Clean can recover a stalled preroll by loading a complete candidate session into the native player. The popup now shows block activity across YouTube tabs in the current Chrome profile.
 
@@ -21,6 +21,7 @@ YouTube Clean can recover a stalled preroll by loading a complete candidate sess
 
 - Begin recording profile-local counts of prerolls bypassed and ad breaks skipped. Track up to 12 recent entries and daily counts for the latest 30 days.
 - Add keyboard navigation to the activity chart and update it as blocks arrive.
+- Package the Chrome extension as a ready-to-install ZIP and include the MIT license in the distribution.
 
 ### Changed
 
@@ -34,7 +35,7 @@ YouTube Clean can recover a stalled preroll by loading a complete candidate sess
 
 ### Documentation
 
-- Show the built dashboard with sample activity and document the unpacked install, playback flow, compatibility limits, and local storage.
+- Show the built dashboard with sample activity and document installation from the release ZIP, playback flow, compatibility limits, and local storage.
 
 ### Verification
 
