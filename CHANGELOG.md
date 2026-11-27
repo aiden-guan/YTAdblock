@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] - 2026-11-27
+
+YouTube Clean can recover a stalled preroll by loading a complete candidate session into the native player. The popup now shows block activity across YouTube tabs in the current Chrome profile.
+
+| Area | Change | Effect |
+| --- | --- | --- |
+| Playback | Prepare a clean watch session in parallel and monitor the native handoff. | Start the requested video when a candidate works, with a bounded route back to the original session. |
+| Activity | Coalesce completion events and serialize writes in the service worker. | Count an ad break once and retain activity across popup and browser sessions. |
+| Popup | Add a 480 px monochrome dashboard with frosted controls. | See today's and lifetime totals, select a day in the 7-day or 30-day chart, and review recent timestamps. |
+
+### Added
+
+- Begin recording profile-local counts of prerolls bypassed and ad breaks skipped. Track up to 12 recent entries and daily counts for the latest 30 days.
+- Add keyboard navigation to the activity chart and update it as blocks arrive.
+
+### Changed
+
+- Wait for confirmed ad media to become playable before seeking near the end so the native player can complete it.
+- Apply popup setting changes across open YouTube tabs through Chrome storage.
+
+### Fixed
+
+- Scope startup handling to the requested video so ad creatives, prefetches, and late responses from a previous navigation cannot cover active content.
+- Confirm playback from the primary player and restore the original session if a native handoff stalls.
+
+### Documentation
+
+- Show the built dashboard with sample activity and document the unpacked install, playback flow, compatibility limits, and local storage.
+
+### Verification
+
+- TypeScript check, 127 Vitest tests, production build, and strict Markdown validation.
+- Chromium checks covered concurrent writes from two tabs, chart navigation, popup persistence, and confirmed activity after live prerolls in a signed-out test profile.
+
+---
+
 ## [1.1.0] - 2026-10-01
 
 ### Summary

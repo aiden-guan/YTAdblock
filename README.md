@@ -1,235 +1,116 @@
-# YouTube Clean (YTAdblock)
+# YouTube Clean
 
-A focused, transparent Manifest V3 extension for Chrome/Chromium that eliminates YouTube advertising while preserving the authentic YouTube user experience, video playback metadata, and user controls—with zero preroll startup delay.
+A Chromium extension that blocks YouTube ad breaks inside the native player, with a recovery path for prerolls that leave playback spinning at 0:00.
 
----
+[Install locally](#install-locally) · [How it works](#architecture) · [Changelog](CHANGELOG.md)
 
-## 1. What It Is
+<img src="assets/readme/dashboard.png" width="480" alt="YouTube Clean extension popup with lifetime and daily block totals, a seven-day stacked bar chart, and recent blocks.">
 
-`YouTube Clean` is a dedicated Chrome extension purpose-built to prevent and suppress YouTube ads without requiring third-party frontends (like Invidious or Piped), proxies, custom root certificates, secondary browsers, or intrusive DevTools debuggers.
+*Chromium capture of the built extension using sample activity.*
 
-The user experience is seamless:
-1. Load the extension once in Chrome.
-2. Navigate to `https://www.youtube.com/` normally.
-3. Access user accounts, subscriptions, playlists, comments, Shorts, and theater/fullscreen modes as intended.
-4. Video playback proceeds without advertising interruptions, black screens, or preroll-length waiting delays.
+## What it does
 
----
+A preroll can tie up playback even after its ad metadata is removed. YouTube Clean checks for an alternate session for the same video and hands the native player compatible playback data when a candidate passes validation. The original session remains available for recovery.
 
-## 2. The Preroll Delay Problem & Architectural Solution
+| Playback | Activity |
+| --- | --- |
+| **Preroll recovery.** Prepares a clean session while an eligible watch page starts. | **7-day and 30-day charts.** Inspect daily totals and see how many prerolls were bypassed and ad breaks skipped. |
+| **Native fallback.** Uses YouTube's skip control when available, then mutes and completes confirmed ad media. | **Recent blocks.** View timestamps and lifetime totals stored in the current Chrome profile. |
 
-### The Problem
-When ad blockers strip `adPlacements` and `adSlots` from standard YouTube web player responses, YouTube often stalls playback for approximately the full duration of the blocked preroll (e.g. 5–30 seconds of spinning/buffering).
+## Install locally
 
-This delay is caused by two distinct bottlenecks:
-1. **Server/Media Backoff (`SERVER_PREROLL_BACKOFF`)**: YouTube's media servers bind the session's `streamingData` to the preroll ad workflow. Requests to GoogleVideo/SABR endpoints are server-side throttled until the ad timestamp elapses.
-2. **Player-Side Wait (`PLAYER_SIDE_WAIT`)**: The YouTube HTML5 video player's internal state machine enters an ad-break gate countdown waiting for an ad-complete signal before requesting content media.
-
-### The Solution: Alternate Player Response Substitution
-
-Rather than letting YouTube consume an ad-bound player session or blindly waiting, `YouTube Clean` intercepts `/youtubei/v1/player` responses, detects prerolls before sanitization, and substitutes clean playback streams in a bounded candidate race:
-
-```
-User clicks video
-        ↓
-YouTube makes WEB player request
-        ↓
-Detect returned player session is ad-bound (PrerollInfo)
-        ↓
-BEFORE YouTube consumes it:
-Bounded race (max 2–3 Innertube client profiles: WEB_EMBEDDED_PLAYER, TVHTML5, etc.)
-        ↓
-Validate candidate response (videoId, playabilityStatus, clean streams, no ads)
-        ↓
-Surgically merge clean streamingData into legitimate WEB response
-        ↓
-YouTube initializes its NORMAL player
-        ↓
-Content playback starts immediately (no preroll wait)
-```
-
-For organic videos without advertising (`hasPreroll === false`), the system adds **zero latency overhead**, returning the verified response immediately.
-
----
-
-## 3. Multi-Layer Architecture
-
-Rather than relying on fragile DOM selector hacking alone (`find ad element -> hide element`), `YouTube Clean` uses an in-depth defensive architecture where upstream network prevention is primary and DOM fallback is secondary:
-
-```
-YouTube Page / Runtime
-   │
-   ├── Layer A: Alternate Player Response Substitution (PRIMARY)
-   │   Intercepts /youtubei/v1/player in the MAIN execution world.
-   │   Runs bounded, parallelized race among healthy Innertube client profiles.
-   │   Surgically merges clean streamingData into the WEB response.
-   │   Uses unpatched nativeFetch with recursion protection (X-YTClean-Internal).
-   │
-   ├── Layer B: Player Response Sanitizer (FAIL-SAFE FALLBACK)
-   │   Removes adPlacements, playerAds, adSlots, and heartbeat parameters.
-   │   Preserves streamingData, videoDetails, captions, and playbackTracking.
-   │   Fail-open: never mutates input or breaks normal playback.
-   │
-   ├── Layer C: Initial Player Response Hook
-   │   Traps window.ytInitialPlayerResponse via property descriptors at document_start.
-   │   Sanitizes pre-rendered player configurations before YouTube consumes them.
-   │
-   ├── Layer D: Conservative Network Rules (DNR)
-   │   Declarative Net Request ruleset blocking verified ad-beacon and telemetry endpoints
-   │   (e.g., /pagead/, /api/stats/ads, doubleclick).
-   │   Strictly avoids blocking googlevideo.com or legitimate video media.
-   │
-   ├── Layer E: Player Delay Bypass
-   │   Inspects player state for stuck preroll ad-gates.
-   │   Safely transitions player back to normal content using least-invasive mechanisms
-   │   without ever monkey-patching global timers (window.setTimeout is never touched).
-   │
-   ├── Layer F: Progressive Skip / Seek / Accelerate Fallback
-   │   Executes only when ad prevention fails:
-   │   1. Click visible skip button
-   │   2. Mute ad audio and accelerate to 16x
-   │   3. Near-end seek on confirmed ad video
-   │   4. Full restoration of user volume, speed, and muted state upon exit.
-   │
-   ├── Layer G: Targeted Cosmetic Filtering
-   │   Hides verified ad slot renderers, sponsored mastheads, and promoted feed units
-   │   without affecting normal recommendations, chapters, or comments.
-   │
-   └── Layer H: Local Timing Diagnostics & SPA Lifecycle
-       Tracks exact millisecond milestones from player request to first media data and playback.
-       Aborts in-flight candidate races on SPA navigation (yt-navigate-start).
-```
-
----
-
-## 4. Innertube Client Pool & Session Cache
-
-The candidate pool abstracts multiple YouTube player client profiles to avoid reliance on a single fragile fallback:
-
-| Client Profile | Innertube Context | Purpose |
-| :--- | :--- | :--- |
-| **`WEB_EMBEDDED_PLAYER`** | `clientVersion: 1.20240901.01.00`, embed context | Serves clean, unbundled streaming formats with embed originalUrl |
-| **`TVHTML5`** | `clientVersion: 7.20240901.12.00`, `clientScreen: WATCH` | High-compatibility HTML5 TV streaming formats |
-| **`ANDROID`** | `clientVersion: 19.29.35`, Android 14 SDK 34 | Mobile Innertube endpoint |
-| **`IOS`** | `clientVersion: 19.29.1`, iOS 17.5.1 | Mobile iOS Innertube endpoint |
-| **`VISIONOS`** | `clientVersion: 1.0.0` | Spatial computing client profile |
-
-### Adaptive Session Learning
-- **Working Candidate Preference**: Once candidate profile $B$ succeeds for a video, $B$ is cached as `preferredCleanClient` and tried first for subsequent videos in the session.
-- **403 Isolation**: If media requests receive HTTP 401, 403, or 410, `PlayerClientPool.markFailure(id, "MEDIA_403")` immediately rotates the preferred client and temporarily isolates unhealthy candidates.
-
----
-
-## 5. Installation & Development
-
-### Requirements
-- Node.js >= 18 (Tested on Node v22)
-- npm >= 9
-- Google Chrome or Chromium >= 111 (Supports `world: "MAIN"` content scripts)
-
-### Build Steps
+Use Chrome or Chromium **111 or later** and Node.js **22**, the version used by CI.
 
 ```bash
-# 1. Install dependencies
+git clone https://github.com/aiden-guan/YTAdblock.git
+cd YTAdblock
 npm install
-
-# 2. Build production output
 npm run build
-
-# 3. (Optional) Run in development watch mode
-npm run dev
 ```
 
-### Loading in Chrome / Chromium
+1. Open `chrome://extensions` and turn on **Developer mode**.
+2. Choose **Load unpacked** and select the repository's `dist` directory.
+3. Open YouTube. Use the **YouTube Clean** extension popover to change protection, inspect block activity, or export playback diagnostics.
 
-1. Open Chrome and navigate to `chrome://extensions/`.
-2. Enable **Developer mode** via the toggle switch in the upper-right corner.
-3. Click the **Load unpacked** button in the upper-left corner.
-4. Select the `dist/` folder inside this repository:
-   `/Users/aidenguan/Documents/YTAdblock/dist`
-5. Navigate to `https://www.youtube.com/` and use YouTube normally.
+After rebuilding, select **Reload** on the extension card and refresh any open YouTube tabs. The popup stores settings through `chrome.storage.local`. Setup requires only the build and the browser.
 
----
+## Architecture
 
-## 6. Verification & Test Suite
+```mermaid
+flowchart TD
+    YT["YouTube watch page and player responses"]
 
-The test suite runs with Vitest in an isolated DOM environment across 17 test files:
+    subgraph Main["Page script · MAIN world"]
+        Scope["Match the active video and navigation"]
+        Race["Detect preroll and race candidate sessions"]
+        Return["Substitute fetch response or hand off to native player"]
+        Scope --> Race --> Return
+    end
+
+    subgraph Isolated["Extension content script · isolated world"]
+        Fallback["Skip or complete a confirmed ad break"]
+        Tracker["Track a completed block"]
+        Fallback --> Tracker
+    end
+
+    subgraph Extension["Extension process"]
+        Worker["Service worker serializes activity writes"]
+        Store[("chrome.storage.local")]
+        Popup["Popup totals, chart, and timestamps"]
+        Worker --> Store --> Popup
+    end
+
+    YT --> Scope
+    YT --> Fallback
+    Return -->|"Content playback verified"| Tracker
+    Tracker --> Worker
+```
+
+1. At `document_start`, the page script observes YouTube's inline player data, fetch responses, and XHR. A navigation guard ties the observation to the requested video. [Player response source](src/main/source-interface.ts)
+2. A preroll starts a bounded candidate race. A candidate must match the video ID, be playable, have no detected preroll, and pass a media request probe. [Candidate race](src/main/alternate-player/alternate-player.ts) · [Response checks](src/main/alternate-player/response-validator.ts)
+3. The fetch path merges candidate streams into the web response. On eligible watch pages, a native handoff loads the candidate session with its player configuration and monitors startup. [Fetch interceptor](src/main/fetch-interceptor.ts) · [Native handoff](src/main/preroll-handoff.ts)
+4. The isolated script observes ad signals, attempts a skip, and restores the viewer's playback settings when it exits the ad state. [Playback state machine](src/content/state-machine.ts)
+5. The activity tracker coalesces skip attempts and successful handoffs. A serialized worker write updates profile-local lifetime counts, recent timestamps, and daily buckets. [Activity tracker](src/activity/tracker.ts) · [Service worker](src/background/index.ts)
+
+### Starting playback from a complete session
+
+YouTube can retain an ad-bound stream even after its preroll fields disappear. The native path copies a complete candidate response so its transport and player configuration stay together. It races for up to 1,100 ms while YouTube starts, switches only when the player is eligible, and can restore the original session if the replacement stalls. The fetch path uses an 800 ms candidate budget. Both paths depend on candidate availability and browser playback support. [Native handoff](src/main/preroll-handoff.ts) · [Fetch substitution](src/main/fetch-interceptor.ts)
+
+### Keeping the right video visible
+
+YouTube requests player data for ad creatives and prefetched videos alongside the active watch request. The page script scopes those responses to the active video and invalidates pending work at navigation. Confirmed prerolls keep the cover until playback is verified or fallback recovery clears it. This favors hiding ad frames during ambiguous transitions, which can briefly leave the poster visible. [Playback scope](src/main/playback-scope.ts) · [Preroll shield](src/main/preroll-shield.ts)
+
+### Counting an ad break once
+
+A single break can trigger several skip, seek, and acceleration attempts. The tracker waits for the completion signal and gives a verified bypass precedence when both paths handled the same break. The service worker serializes read-modify-write operations from multiple tabs. Activity keeps lifetime counts, daily buckets for the chart's 30-day window, and up to 12 recent timestamps. [Event tracking](src/activity/tracker.ts) · [Activity history](src/activity/history.ts)
+
+## Code map
+
+| Location | Responsibility |
+| --- | --- |
+| [`src/main/`](src/main/) | Native player handling, response checks, alternate clients, and startup timing. |
+| [`src/content/`](src/content/) | Ad detection, watch and Shorts adapters, cosmetic filtering, and diagnostics. |
+| [`src/activity/`](src/activity/) · [`src/background/`](src/background/) | Activity event counting and local storage writes. |
+| [`src/popup/`](src/popup/) | Popup UI, activity chart, settings, and diagnostic export. |
+| [`tests/`](tests/) · [`ci.yml`](.github/workflows/ci.yml) | Vitest fixtures and GitHub Actions verification. |
+
+The extension uses TypeScript, native browser APIs, HTML, and CSS. esbuild bundles the Manifest V3 entry points into `dist`.
+
+## Verify changes
 
 ```bash
-# Run all unit and integration tests (94 tests)
-npm test
-
-# Run tests in watch mode
-npm run test:watch
-
-# Check TypeScript types
 npm run typecheck
+npm test
+npm run build
 ```
 
-### Test Coverage Highlights
-- `end-to-end-substitution.test.ts`: Verifies all 12 core edge cases:
-  1. Ad-bound response selects alternate clean response, substitutes `streamingData`, and strips ad fields.
-  2. Clean response makes zero alternate requests and returns immediately.
-  3. Rejection of candidate responses with mismatched `videoId`.
-  4. Rejection of candidate responses with `playabilityStatus !== "OK"`.
-  5. Rejection of candidate responses lacking playable `streamingData`.
-  6. Rejection of candidate responses containing preroll ad placements.
-  7. Detection of media 403 errors with automatic candidate rotation.
-  8. Graceful timeout fallback within budget (~800ms) without freezing.
-  9. Concurrent candidate race resolution where first valid winner aborts competitors.
-  10. Absolute recursion prevention via `X-YTClean-Internal` tagging.
-  11. Instant candidate race abort on SPA navigation.
-  12. Strict immutability of original player response objects.
-- `playback-timing.test.ts`: Millisecond timing diagnostics, delay cause classification (`PLAYER_SIDE_WAIT` vs `SERVER_PREROLL_BACKOFF`), and URL token stripping.
-- `preroll-detector.test.ts`: Explicit known-structure detection for prerolls (offset 0) vs midrolls (offset > 0).
-- `player-delay.test.ts`: Least-invasive transition mechanisms for stuck preroll ad-gates.
-- `alternate-player.test.ts`: Client pool health scoring, response validation, and surgical merging.
+The suite covers alternate response validation, navigation cancellation, handoff rollback, ad-state recovery, and activity deduplication. Use `npm run dev` to watch bundle sources. Run `npm run build` after editing static popup or manifest files.
 
----
+For a browser smoke check, load the unpacked build in a test profile, open a YouTube watch page, and inspect the popup after playback begins. If YouTube serves a preroll that the extension handles, compare the **Today** count, selected day, and **Recent blocks** entry. A clean load may give no new activity.
 
-## 7. Diagnostics & Timing Telemetry
+## Compatibility and privacy
 
-### Local Console Output
-When debug logging is active or when a playback session concludes, the timing manager outputs structured diagnostics:
-
-```text
-[YTCLEAN:TIMING] Video: dQw4w9WgXcQ
-playerResponse: 0 ms
-sanitized: +145 ms
-contentRequest: +160 ms
-firstMediaData: +310 ms
-playing: +420 ms
-
-suspectedCause: NONE
-estimatedPreroll: 15.0 sec
-avoidedPrerollWait: ~14.6 sec
-selectedCandidate: web-embedded
-```
-
-### Extension Popup
-Clicking the extension icon opens the popup dashboard:
-- **Protection Toggle**: Instant ON / OFF switch.
-- **Session Counters**: Cleaned responses, fallback-handled ads, hidden promotions.
-- **Playback Startup Diagnostics (Collapsible)**:
-  - Preroll detected (`YES` / `No`)
-  - Estimated preroll duration
-  - Selected clean client profile
-  - Avoided preroll wait time
-  - Suspected delay cause (`NONE` / `PLAYER_SIDE_WAIT` / `SERVER_PREROLL_BACKOFF`)
-- **Export Diagnostics >**: Exports sanitized JSON report (containing non-sensitive startup timing, health telemetry, and counters) to clipboard or download.
-
----
-
-## 8. Privacy & Security
-
-`YouTube Clean` adheres to strict zero-telemetry and privacy-first principles:
-- **No Remote Code**: All code is bundled locally. Zero external scripts or CDNs.
-- **No Background Analytics**: Zero telemetry servers or tracking beacons.
-- **Token Protection**: Diagnostics strictly strip all session query tokens, signatures (`expire`, `signature`, `lsig`), and auth credentials before logging or exporting.
-- **Host Restrictions**: Permissions limited strictly to `*.youtube.com`.
-
----
-
-## 9. License
-
-MIT
+- The native session switch is scoped to eligible on-demand watch pages. Playlist and timestamped links and live video keep their normal player path.
+- YouTube can change player internals or withhold a usable candidate. The extension can fall back to ad completion, so startup delay varies.
+- Activity history begins when a profile runs this build. The activity schema stores block kinds, timestamps, and aggregate counts in that profile.
+- Startup diagnostics are per tab. Export the JSON from **Settings & diagnostics** for playback troubleshooting.
