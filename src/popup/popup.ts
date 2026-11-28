@@ -131,7 +131,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const stored = await chrome.storage.local.get([SETTINGS_KEY, ACTIVITY_STORAGE_KEY]);
     settings = { ...DEFAULT_SETTINGS, ...stored[SETTINGS_KEY] };
     renderSettings();
-    activity.update(stored[ACTIVITY_STORAGE_KEY] ?? EMPTY_ACTIVITY);
+    activity.update(stored[ACTIVITY_STORAGE_KEY] ?? EMPTY_ACTIVITY, true);
   } catch {
     element("empty-history").textContent = "Chrome couldn’t read your activity.";
   }

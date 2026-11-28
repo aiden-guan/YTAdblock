@@ -26,14 +26,16 @@ export class ActivityView {
 
   constructor() {
     for (const button of this.rangeButtons) {
-      button.addEventListener("click", () => {
-        this.range = button.dataset.range === "30" ? 30 : 7;
-        this.renderChart();
+      button.addEventListener("click", (event) => {
+        const range = button.dataset.range === "30" ? 30 : 7;
+        const animate = range !== this.range && event.detail > 0;
+        this.range = range;
+        this.renderChart(animate);
       });
     }
   }
 
-  public update(activity: BlockActivity): void {
+  public update(activity: BlockActivity, animate = false): void {
     this.activity = activity;
     const { totals } = activity;
     const count = total(totals);
@@ -44,11 +46,11 @@ export class ActivityView {
     element("total-skipped").textContent = number.format(totals.skipped);
     element("meter-bypassed").style.width = `${count ? (totals.bypassed / count) * 100 : 0}%`;
     element("meter-skipped").style.width = `${count ? (totals.skipped / count) * 100 : 0}%`;
-    this.renderChart();
+    this.renderChart(animate);
     this.renderRecent();
   }
 
-  private renderChart(): void {
+  private renderChart(animate: boolean): void {
     const days = getActivityDays(this.activity, this.range);
     const peak = Math.max(...days.map(({ counts }) => total(counts)));
     const scale = Math.max(2, Math.ceil(peak / 2) * 2);
@@ -62,6 +64,7 @@ export class ActivityView {
       button.setAttribute("aria-pressed", String(Number(button.dataset.range) === this.range));
     }
     this.bars.dataset.range = String(this.range);
+    this.bars.classList.toggle("chart-enter", animate);
     this.dates.dataset.range = String(this.range);
     this.bars.style.setProperty("--days", String(days.length));
     this.dates.style.setProperty("--days", String(days.length));

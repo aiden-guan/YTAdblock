@@ -9,6 +9,8 @@
   --glass-rim: inset 0 1px rgb(255 255 255 / .1);
   --bypass: #ededed;
   --skip: #868686;
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --ease-in-out: cubic-bezier(.77, 0, .175, 1);
   --mono: ui-monospace, "SF Mono", Consolas, monospace;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 13px;
@@ -62,7 +64,16 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
 }
 .protection:hover { background: rgb(255 255 255 / .085); }
 .status-light { width: 5px; height: 5px; border-radius: 50%; background: var(--ink); }
-.switch-track { width: 22px; height: 12px; padding: 2px; border-radius: 8px; background: #dfdfdf; margin-left: 2px; }
+.switch-track {
+  width: 22px;
+  height: 12px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #dfdfdf;
+  margin-left: 2px;
+  transition: background-color 160ms ease, scale 125ms var(--ease-out);
+}
+.protection:active .switch-track { scale: .95; }
 .switch-track::after {
   content: "";
   display: block;
@@ -71,7 +82,7 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
   transform: translateX(10px);
   border-radius: 50%;
   background: #171717;
-  transition: transform 160ms ease;
+  transition: transform 200ms var(--ease-in-out), background-color 160ms ease;
 }
 .protection[aria-checked="false"] .status-light { background: #777; }
 .protection[aria-checked="false"] .switch-track { background: #4a4a4a; }
@@ -148,9 +159,10 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
   box-shadow: var(--glass-rim), 0 1px 4px rgb(0 0 0 / .35);
   box-sizing: border-box;
   pointer-events: none;
-  transition: transform 180ms cubic-bezier(.2, .7, .25, 1);
+  transition: transform 200ms var(--ease-in-out);
 }
 .range:has(button:last-child[aria-pressed="true"])::before { transform: translateX(100%); }
+.range:has(:focus-visible)::before { transition: none; }
 .range button {
   position: relative;
   min-width: 42px;
@@ -205,21 +217,35 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
   border-radius: 4px 4px 0 0;
   background: transparent;
 }
-.chart-column[data-active="true"] {
+.chart-column::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   background: rgb(255 255 255 / .065);
   box-shadow: inset 0 0 0 1px var(--glass-edge);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 125ms ease;
 }
+.chart-column[data-active="true"]::before { opacity: 1; }
+.chart-column:focus-visible::before { transition: none; }
 .chart-column:focus-visible { z-index: 1; outline-offset: -1px; }
 .chart-column .stack {
+  position: relative;
   display: flex;
   flex-direction: column-reverse;
   width: 100%;
   height: var(--height, 0%);
   border-radius: 3px 3px 1px 1px;
   overflow: hidden;
-  transition: height 180ms ease;
+  transform-origin: center bottom;
 }
 .chart-column .stack i { min-height: 0; }
+.chart-enter .chart-column:not([data-empty="true"]) .stack { animation: chart-rise 240ms var(--ease-out); }
+@keyframes chart-rise {
+  from { transform: scaleY(.45); opacity: .55; }
+}
 .chart-column[data-empty="true"]::after {
   content: "";
   position: absolute;
@@ -303,6 +329,7 @@ summary::after {
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   transform: rotate(-45deg);
+  transition: transform 180ms var(--ease-out);
 }
 details[open] > summary::after { transform: rotate(45deg); }
 summary:hover { color: var(--ink); }
@@ -321,11 +348,24 @@ summary:hover { color: var(--ink); }
 .startup { border-block: 1px solid var(--rule); }
 .startup-content { padding-bottom: 6px; color: var(--muted); }
 .startup-content dd { color: var(--ink); }
-.export { min-height: 30px; border: 1px solid var(--glass-edge); border-radius: 8px; background: var(--panel); box-shadow: var(--glass-rim); font-weight: 600; font-size: 11px; }
+.export { min-height: 30px; border: 1px solid var(--glass-edge); border-radius: 8px; background: var(--panel); box-shadow: var(--glass-rim); font-weight: 600; font-size: 11px; transition: scale 125ms var(--ease-out); }
+.export:active { scale: .98; }
 .export:hover { background: rgb(255 255 255 / .085); }
 .export-feedback { color: var(--muted); }
 .export-feedback:empty { display: none; }
 
+@supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+  details::details-content {
+    interpolate-size: allow-keywords;
+    block-size: 0;
+    opacity: 0;
+    overflow: clip;
+    transition: block-size 220ms var(--ease-out), opacity 180ms var(--ease-out), content-visibility 220ms allow-discrete;
+  }
+  details[open]::details-content { block-size: auto; opacity: 1; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  details::details-content { transition: none; }
 }
