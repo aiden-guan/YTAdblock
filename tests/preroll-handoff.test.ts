@@ -84,8 +84,67 @@ describe("native preroll handoff", () => {
     expect(loadVideoByPlayerVars).not.toHaveBeenCalled();
   });
 
+  it("ignores a pending candidate once native content has started", async () => {
+    let complete!: (result: AlternateSubstitutionResult) => void;
+    const pending = new Promise<AlternateSubstitutionResult>((resolve) => { complete = resolve; });
+    expect(handoff.tryPrepareFromResponse(videoId, original, () => pending)).toBe(true);
+
+    handoff.confirmPlaying(videoId);
+    complete(candidate);
+    await pending;
+    vi.advanceTimersByTime(2_000);
+
+    expect(loadVideoByPlayerVars).not.toHaveBeenCalled();
+  });
+
+  it("allows native buffering to finish before switching sessions", async () => {
+    const player = document.querySelector("#movie_player")!;
+    player.classList.remove("ad-showing");
+    Object.assign(player, { getVideoData: () => ({ video_id: videoId }) });
+    getPlayerState.mockReturnValue(3);
+    const video = document.createElement("video");
+    Object.defineProperties(video, {
+      paused: { value: false },
+      HAVE_CURRENT_DATA: { value: 2 },
+      readyState: { value: 0, configurable: true }
+    });
+    player.appendChild(video);
+    expect(handoff.tryPrepareFromResponse(videoId, original, async () => candidate)).toBe(true);
+    await Promise.resolve();
+    vi.advanceTimersByTime(200);
+    expect(loadVideoByPlayerVars).not.toHaveBeenCalled();
+
+    Object.defineProperty(video, "readyState", { value: 3 });
+    vi.advanceTimersByTime(450);
+    expect(loadVideoByPlayerVars).not.toHaveBeenCalled();
+  });
+
+  it("recovers an unstarted watch player when its media is waiting after the ad", async () => {
+    const player = document.querySelector("#movie_player")!;
+    player.classList.remove("ad-showing");
+    Object.assign(player, { getVideoData: () => ({ video_id: videoId }) });
+    const video = document.createElement("video");
+    Object.defineProperties(video, {
+      duration: { value: Number(original.videoDetails.lengthSeconds) },
+      paused: { value: true, configurable: true },
+      HAVE_CURRENT_DATA: { value: 2 },
+      readyState: { value: 0 }
+    });
+    player.appendChild(video);
+    expect(handoff.tryPrepareFromResponse(videoId, original, async () => candidate)).toBe(true);
+    await Promise.resolve();
+    vi.advanceTimersByTime(300);
+    expect(loadVideoByPlayerVars).not.toHaveBeenCalled();
+
+    Object.defineProperty(video, "paused", { value: false });
+    vi.advanceTimersByTime(300);
+    expect(loadVideoByPlayerVars).toHaveBeenCalledOnce();
+    expect(loadVideoByPlayerVars.mock.lastCall?.[0].raw_player_response).toBe(candidate.response);
+  });
+
   it("leaves a timestamped link or a paused player in its original session", async () => {
     testWindow.location.search = `?v=${videoId}&t=20`;
+    expect(handoff.tryPrepareFromResponse(videoId, original, fetchCleanAlternateResponse)).toBe(false);
     await handoff.prepare(videoId, "initial");
     expect(fetchCleanAlternateResponse).not.toHaveBeenCalled();
 

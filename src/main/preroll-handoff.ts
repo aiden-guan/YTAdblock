@@ -3,13 +3,14 @@ import {
   type AlternatePlayerManager,
   type AlternateSubstitutionResult
 } from "./alternate-player/alternate-player";
-import { isRequestedContent, type WatchPlayer, type WatchPlayerResponse } from "./delay/player-delay";
+import type { WatchPlayer, WatchPlayerResponse } from "./delay/player-delay";
 import { getPageVideoId, getResponseVideoId } from "./playback-scope";
 import { detectPrerollInfo } from "./preroll-detector";
 import { globalPlaybackTiming } from "./playback-timing";
 
 const CANDIDATE_BUDGET_MS = 1_100;
 const PLAYER_READY_BUDGET_MS = 650;
+const NATIVE_BUFFER_GRACE_MS = 250;
 const STARTUP_WATCHDOG_MS = 1_600;
 const POSITION_PARAMS = ["list", "index", "t", "start", "end", "clip", "continue"];
 
@@ -26,6 +27,7 @@ interface HandoffAttempt {
   url: string;
   timer?: number;
   candidateId?: string;
+  playing?: boolean;
 }
 
 /**
@@ -43,12 +45,8 @@ export class PrerollHandoff {
   ) {}
 
   public async prepare(videoId: string, responseSource: "initial" | "player"): Promise<void> {
-    const url = new URL(this.targetWindow.location.href);
-    if (this.attempt && this.attempt.url !== url.href) this.cancel();
-    if (this.attempt || url.pathname !== "/watch" || getPageVideoId(url) !== videoId || url.hash ||
-        POSITION_PARAMS.some((key) => url.searchParams.has(key))) {
-      return;
-    }
+    const url = this.getEligibleWatchUrl(videoId);
+    if (!url || this.attempt) return;
 
     // The initial-response setter emits synchronously, before its value is stored.
     const generation = this.generation;
@@ -69,18 +67,14 @@ export class PrerollHandoff {
       const preroll = detectPrerollInfo(original);
 
       if (!context || typeof context !== "object" || !original ||
-          getResponseVideoId(original) !== videoId ||
-          !(preroll.hasPreroll || (responseSource === "player" && hasAdState(player))) ||
-          original.playabilityStatus?.status !== "OK" ||
-          original.videoDetails?.isLive || original.videoDetails?.isLiveContent) {
+          !isPlayableResponse(original, videoId) ||
+          !(preroll.hasPreroll || (responseSource === "player" && hasAdState(player)))) {
         return;
       }
 
-      const attempt: HandoffAttempt = { videoId, url: url.href };
-      this.attempt = attempt;
       globalPlaybackTiming.recordMilestone("PLAYER_RESPONSE_RECEIVED", videoId);
       globalPlaybackTiming.setPrerollInfo(preroll.hasPreroll ? preroll : { hasPreroll: true }, videoId);
-      const candidate = await this.alternate.fetchCleanAlternateResponse({
+      await this.runCandidate(url, videoId, original, () => this.alternate.fetchCleanAlternateResponse({
         context,
         videoId,
         playbackContext: {
@@ -90,10 +84,46 @@ export class PrerollHandoff {
             currentUrl: url.href
           }
         }
-      }, videoId, { url: "/youtubei/v1/player?prettyPrint=false" }, CANDIDATE_BUDGET_MS);
-      if (candidate && this.isCurrent(attempt)) {
-        this.waitForPlayer(attempt, original, candidate);
-      }
+      }, videoId, { url: "/youtubei/v1/player?prettyPrint=false" }, CANDIDATE_BUDGET_MS));
+    } catch {
+      // The original player session is already running.
+    }
+  }
+
+  public tryPrepareFromResponse(
+    videoId: string,
+    original: WatchPlayerResponse,
+    fetchCandidate: () => Promise<AlternateSubstitutionResult | null>
+  ): boolean {
+    const url = this.getEligibleWatchUrl(videoId);
+    if (!url || !isPlayableResponse(original, videoId)) return false;
+    if (!this.attempt) {
+      if (typeof this.getPlayer()?.loadVideoByPlayerVars !== "function") return false;
+      void this.runCandidate(url, videoId, original, fetchCandidate);
+    }
+    return true;
+  }
+
+  private getEligibleWatchUrl(videoId: string): URL | undefined {
+    const url = new URL(this.targetWindow.location.href);
+    if (this.attempt && this.attempt.url !== url.href) this.cancel();
+    if (url.pathname === "/watch" && getPageVideoId(url) === videoId && !url.hash &&
+        !POSITION_PARAMS.some((key) => url.searchParams.has(key))) {
+      return url;
+    }
+  }
+
+  private async runCandidate(
+    url: URL,
+    videoId: string,
+    original: WatchPlayerResponse,
+    fetchCandidate: () => Promise<AlternateSubstitutionResult | null>
+  ): Promise<void> {
+    const attempt: HandoffAttempt = { videoId, url: url.href };
+    this.attempt = attempt;
+    try {
+      const candidate = await fetchCandidate();
+      if (candidate && this.isCurrent(attempt)) this.waitForPlayer(attempt, original, candidate);
     } catch {
       // The original player session is already running.
     }
@@ -107,6 +137,7 @@ export class PrerollHandoff {
     const attempt = this.attempt;
     if (!attempt || attempt.videoId !== videoId || !this.isCurrent(attempt)) return undefined;
     this.targetWindow.clearTimeout(attempt.timer);
+    attempt.playing = true;
     const candidateId = attempt.candidateId;
     attempt.candidateId = undefined;
     return candidateId;
@@ -119,7 +150,7 @@ export class PrerollHandoff {
   }
 
   private isCurrent(attempt: HandoffAttempt): boolean {
-    return this.attempt === attempt && this.targetWindow.location.href === attempt.url;
+    return this.attempt === attempt && !attempt.playing && this.targetWindow.location.href === attempt.url;
   }
 
   private getPlayer(): PlayerVarsPlayer | null {
@@ -132,6 +163,7 @@ export class PrerollHandoff {
     candidate: AlternateSubstitutionResult
   ): void {
     const deadline = Date.now() + PLAYER_READY_BUDGET_MS;
+    let bufferingSince: number | undefined;
     const check = () => {
       if (!this.isCurrent(attempt)) return;
       const player = this.getPlayer();
@@ -142,14 +174,20 @@ export class PrerollHandoff {
         const playerVideoId = player?.getVideoData?.()?.video_id;
         const state = player?.getPlayerState?.();
         const advertising = hasAdState(player);
-        if ((playerVideoId && playerVideoId !== attempt.videoId) || state === 2 ||
-            (state === 1 && !advertising)) return;
+        const currentPlayer = !playerVideoId || playerVideoId === attempt.videoId;
+        if (currentPlayer && player?.loadVideoByPlayerVars) {
+          if (state === 2 || (state === 1 && !advertising)) return;
 
-        const startupBuffering = player && video && state === 3 && !video.paused &&
-          !isRequestedContent(player, video, attempt.videoId);
-        if (player?.loadVideoByPlayerVars && (advertising || startupBuffering)) {
-          this.switchSession(attempt, player, original, candidate);
-          return;
+          // YouTube can report the requested duration before the media has a playable frame.
+          const stalled = playerVideoId === attempt.videoId && video && (state === 3 || state === -1) &&
+            !video.paused && !video.seeking && video.readyState < video.HAVE_CURRENT_DATA;
+          bufferingSince = stalled ? (bufferingSince ?? Date.now()) : undefined;
+          if (advertising || (bufferingSince !== undefined && Date.now() - bufferingSince >= NATIVE_BUFFER_GRACE_MS)) {
+            this.switchSession(attempt, player, original, candidate);
+            return;
+          }
+        } else {
+          bufferingSince = undefined;
         }
       } catch {
         return;
@@ -198,6 +236,11 @@ export class PrerollHandoff {
 
     attempt.timer = this.targetWindow.setTimeout(restore, STARTUP_WATCHDOG_MS);
   }
+}
+
+function isPlayableResponse(response: WatchPlayerResponse, videoId: string): boolean {
+  return getResponseVideoId(response) === videoId && response.playabilityStatus?.status === "OK" &&
+    !response.videoDetails?.isLive && !response.videoDetails?.isLiveContent;
 }
 
 function hasAdState(player: HTMLElement | null): boolean {

@@ -7,16 +7,18 @@ const videoId = adResponse.videoDetails.videoId;
 
 describe("watch response scope", () => {
   const onEvent = vi.fn();
+  const tryParallelHandoff = vi.fn().mockReturnValue(false);
   const nativeFetch = vi.fn<typeof window.fetch>();
   const injectedWindow = {
     location: new URL(`https://www.youtube.com/watch?v=${videoId}`),
     fetch: nativeFetch,
     dispatchEvent: vi.fn()
   };
-  const source = new MainWorldPlayerResponseSource(injectedWindow as unknown as Window, onEvent);
+  const source = new MainWorldPlayerResponseSource(injectedWindow as unknown as Window, onEvent, tryParallelHandoff);
 
   beforeEach(() => {
     onEvent.mockClear();
+    tryParallelHandoff.mockReset().mockReturnValue(false);
     nativeFetch.mockReset();
     globalPlaybackTiming.reset();
     source.start();
@@ -43,6 +45,25 @@ describe("watch response scope", () => {
     expect(await injectedWindow.fetch("/youtubei/v1/player")).toBe(response);
     expect(onEvent).toHaveBeenCalledWith({ type: "PREROLL_DETECTED", videoId, source: "fetch" });
     expect(globalPlaybackTiming.getCurrentSession()?.videoId).toBe(videoId);
+  });
+
+  it("returns the watch response while the parallel candidate is still pending", async () => {
+    const response = Response.json(adResponse);
+    nativeFetch.mockResolvedValueOnce(response).mockImplementation(() => new Promise(() => {}));
+    tryParallelHandoff.mockImplementationOnce((_id, _original, fetchCandidate) => {
+      void fetchCandidate();
+      return true;
+    });
+
+    const result = await injectedWindow.fetch("/youtubei/v1/player", {
+      method: "POST",
+      body: JSON.stringify({ videoId })
+    });
+
+    expect(result).toBe(response);
+    expect(nativeFetch.mock.calls.length).toBeGreaterThan(1);
+    expect(tryParallelHandoff).toHaveBeenCalledWith(videoId, adResponse, expect.any(Function));
+    expect(globalPlaybackTiming.getCurrentSession()?.timestamps.PLAYER_RESPONSE_RETURNED_TO_YOUTUBE).toBeDefined();
   });
 
   it("ignores a request from before navigation even if the viewer returns to the same video", async () => {

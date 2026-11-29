@@ -40,12 +40,14 @@ import type { BlockerEvent } from "../types/events";
         event.videoId !== playingVideoId) {
       globalPrerollShield.handleEvent(event);
       if (event.source === "initial" && event.videoId) void prerollHandoff.prepare(event.videoId, "initial");
+      if (event.source === "xhr" && event.videoId) void prerollHandoff.prepare(event.videoId, "player");
     }
 
     if (event.type === "PLAYER_RESPONSE_SUBSTITUTED" || event.type === "PLAYER_RESPONSE_SANITIZED") {
       emitTimingUpdate();
     }
-  });
+  }, (videoId, original, fetchCandidate) => videoId === playingVideoId ||
+    prerollHandoff.tryPrepareFromResponse(videoId, original, fetchCandidate));
 
   const resetHandoff = () => {
     generation++;
@@ -89,6 +91,7 @@ import type { BlockerEvent } from "../types/events";
     const video = event.target;
     const videoId = getPageVideoId(window.location);
     if (!enabled || !videoId || !(video instanceof HTMLVideoElement)) return;
+    if (event.type === "timeupdate" && (playingVideoId === videoId || video.currentTime <= 0)) return;
 
     const player = video.closest<WatchPlayer>("#movie_player");
     if (!player || !isPrimaryVideo(player, video)) return;
@@ -99,32 +102,42 @@ import type { BlockerEvent } from "../types/events";
           !player.isConnected || !isPrimaryVideo(player, video) || isPlayerCurrentlyAdvertising(player)) {
         return false;
       }
-      if (globalPrerollShield.hasConfirmedPreroll()) {
+      if (globalPrerollShield.hasConfirmedPreroll() || prerollHandoff.isSwitching()) {
         return isRequestedContent(player, video, videoId);
       }
       const playerVideoId = player.getVideoData?.()?.video_id;
       return !playerVideoId || playerVideoId === videoId;
     };
 
-    if (window.location.pathname === "/watch" && videoId !== playingVideoId &&
+    if (event.type !== "timeupdate" && window.location.pathname === "/watch" && videoId !== playingVideoId &&
         (player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting"))) {
       void prerollHandoff.prepare(videoId, "player");
     }
 
+    const confirmPlayback = () => {
+      if (playingVideoId === videoId || video.paused || video.ended || video.seeking ||
+          video.readyState < video.HAVE_CURRENT_DATA || !canHandle()) return;
+
+      playingVideoId = videoId;
+      globalPrerollShield.clearForContentPlayback(true);
+      const candidateId = prerollHandoff.confirmPlaying(videoId);
+      if (candidateId) {
+        globalPlaybackTiming.setSelectedCandidate(candidateId, videoId);
+        emitMainEvent({ type: "PLAYER_RESPONSE_SUBSTITUTED", candidateId, videoId });
+      }
+      globalPlaybackTiming.recordMilestone("VIDEO_PLAYING", videoId);
+      emitTimingUpdate();
+    };
+
     if (event.type === "playing") {
       // Let YouTube settle its ad classes before revealing the next frame.
-      window.requestAnimationFrame(() => {
-        if (!canHandle() || video.paused || video.ended) return;
-        playingVideoId = videoId;
-        globalPrerollShield.clearForContentPlayback(true);
-        const candidateId = prerollHandoff.confirmPlaying(videoId);
-        if (candidateId) {
-          globalPlaybackTiming.setSelectedCandidate(candidateId, videoId);
-          emitMainEvent({ type: "PLAYER_RESPONSE_SUBSTITUTED", candidateId, videoId });
-        }
-        globalPlaybackTiming.recordMilestone("VIDEO_PLAYING", videoId);
-        emitTimingUpdate();
-      });
+      window.requestAnimationFrame(confirmPlayback);
+      return;
+    }
+
+    if (event.type === "timeupdate") {
+      // The first playing event can arrive before YouTube clears its ad UI.
+      if (player.getPlayerState?.() === 1) confirmPlayback();
       return;
     }
 
@@ -133,6 +146,10 @@ import type { BlockerEvent } from "../types/events";
         event.type === "canplay" ? "VIDEO_CANPLAY" : "VIDEO_METADATA_LOADED",
         videoId
       );
+      if (event.type === "canplay" && video.paused && globalPrerollShield.isActive() &&
+          !globalPrerollShield.hasConfirmedPreroll() && isRequestedContent(player, video, videoId)) {
+        globalPrerollShield.clear("content_resumed", videoId);
+      }
     }
 
     if (event.type === "canplay" && globalPrerollShield.hasConfirmedPreroll() &&
@@ -147,6 +164,7 @@ import type { BlockerEvent } from "../types/events";
   };
 
   window.addEventListener("playing", onVideoMilestone, true);
+  window.addEventListener("timeupdate", onVideoMilestone, true);
   window.addEventListener("canplay", onVideoMilestone, true);
   window.addEventListener("loadedmetadata", onVideoMilestone, true);
 

@@ -5,13 +5,20 @@ import { globalPlaybackTiming } from "./playback-timing";
 import {
   globalAlternatePlayer,
   AlternatePlayerManager,
+  type AlternateSubstitutionResult,
   type OriginalPlayerRequestContext
 } from "./alternate-player/alternate-player";
 import { mergeCleanPlaybackData } from "./alternate-player/response-merger";
 import type { BlockerEvent } from "../types/events";
+import type { WatchPlayerResponse } from "./delay/player-delay";
 import { getResponseVideoId, type CapturePlaybackGuard } from "./playback-scope";
 
 export type EventCallback = (event: BlockerEvent) => void;
+export type TryParallelPrerollHandoff = (
+  videoId: string,
+  original: WatchPlayerResponse,
+  fetchCandidate: () => Promise<AlternateSubstitutionResult | null>
+) => boolean;
 
 export function isPlayerEndpoint(urlStr: string): boolean {
   try {
@@ -210,7 +217,8 @@ export async function handleFetchResponse(
   requestPayload?: any,
   alternateManager: AlternatePlayerManager = globalAlternatePlayer,
   requestContext?: OriginalPlayerRequestContext,
-  isCurrentPlayback?: ReturnType<CapturePlaybackGuard>
+  isCurrentPlayback?: ReturnType<CapturePlaybackGuard>,
+  tryParallelHandoff?: TryParallelPrerollHandoff
 ): Promise<Response> {
   if (!isPlayerEndpoint(urlStr)) return originalResponse;
 
@@ -263,13 +271,20 @@ export async function handleFetchResponse(
     };
 
     if (prerollInfo.hasPreroll && requestPayload && videoId) {
-      const alternateResult = await alternateManager.fetchCleanAlternateResponse(
+      const fetchCandidate = () => alternateManager.fetchCleanAlternateResponse(
         requestPayload,
         videoId,
         effectiveRequestContext,
         800
       );
 
+      // Let the native player and DOM fallback start while the alternate is verified.
+      if (tryParallelHandoff?.(videoId, data, fetchCandidate)) {
+        globalPlaybackTiming.recordMilestone("PLAYER_RESPONSE_RETURNED_TO_YOUTUBE", videoId);
+        return originalResponse;
+      }
+
+      const alternateResult = await fetchCandidate();
       if (isCurrentPlayback && !isCurrentPlayback(videoId)) return originalResponse;
 
       if (alternateResult) {
@@ -318,7 +333,8 @@ export function installFetchInterceptor(
   targetWindow: Window = window,
   onEvent?: EventCallback,
   alternateManager: AlternatePlayerManager = globalAlternatePlayer,
-  capturePlaybackGuard?: CapturePlaybackGuard
+  capturePlaybackGuard?: CapturePlaybackGuard,
+  tryParallelHandoff?: TryParallelPrerollHandoff
 ): () => void {
   const installKey = Symbol.for("ytclean.fetch.installed");
   const win = targetWindow as unknown as Record<symbol, boolean>;
@@ -387,7 +403,8 @@ export function installFetchInterceptor(
       payload,
       alternateManager,
       requestContext,
-      isCurrentPlayback
+      isCurrentPlayback,
+      tryParallelHandoff
     );
   };
 

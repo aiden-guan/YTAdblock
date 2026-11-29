@@ -1,5 +1,5 @@
 import type { BlockerEvent, PlayerResponseSource } from "../types/events";
-import { installFetchInterceptor } from "./fetch-interceptor";
+import { installFetchInterceptor, type TryParallelPrerollHandoff } from "./fetch-interceptor";
 import { installInitialPlayerResponseHook } from "./initial-response";
 import { installXhrInterceptor } from "./xhr-interceptor";
 import { BRIDGE_EVENT_MAIN_TO_ISOLATED } from "../config/youtube";
@@ -27,7 +27,8 @@ export class MainWorldPlayerResponseSource implements PlayerResponseSource {
 
   constructor(
     private readonly targetWindow: Window = window,
-    private readonly onEvent?: EventDispatcher
+    private readonly onEvent?: EventDispatcher,
+    private readonly tryParallelHandoff?: TryParallelPrerollHandoff
   ) {}
 
   public start(): void {
@@ -48,7 +49,9 @@ export class MainWorldPlayerResponseSource implements PlayerResponseSource {
     };
 
     this.teardownInitial = installInitialPlayerResponseHook(this.targetWindow, dispatch, this.capturePlaybackGuard);
-    this.teardownFetch = installFetchInterceptor(this.targetWindow, dispatch, globalAlternatePlayer, this.capturePlaybackGuard);
+    this.teardownFetch = installFetchInterceptor(
+      this.targetWindow, dispatch, globalAlternatePlayer, this.capturePlaybackGuard, this.tryParallelHandoff
+    );
     this.teardownXhr = installXhrInterceptor(this.targetWindow, dispatch, this.capturePlaybackGuard);
   }
 
