@@ -12,6 +12,7 @@ import { mergeCleanPlaybackData } from "./alternate-player/response-merger";
 import type { BlockerEvent } from "../types/events";
 import type { WatchPlayerResponse } from "./delay/player-delay";
 import { getResponseVideoId, type CapturePlaybackGuard } from "./playback-scope";
+import { globalAdSkipper } from "./ad-skip";
 
 export type EventCallback = (event: BlockerEvent) => void;
 export type TryParallelPrerollHandoff = (
@@ -228,6 +229,8 @@ export async function handleFetchResponse(
 
   try {
     const data = await originalResponse.clone().json();
+    // Mid-roll ad breaks arrive after the player response.
+    globalAdSkipper.observeResponse(data);
     const requestVideoId = typeof requestPayload?.videoId === "string"
       ? requestPayload.videoId
       : extractVideoId(urlStr);

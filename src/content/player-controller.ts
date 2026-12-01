@@ -43,13 +43,13 @@ export class PlayerController {
   }
 
   /**
-   * Dispatches a click attempt only.
+   * Ask the page script to take an offered skip.
    *
-   * Do not interpret a non-throwing .click() call as proof that YouTube accepted
-   * the skip. Current player code can ignore synthetic clicks. The state machine
-   * verifies ad state again and uses the media fallback if the ad remains active.
+   * The skip button rejects untrusted clicks and reports them to YouTube, so
+   * the page script uses the player API instead. Event dispatch is synchronous,
+   * so the ad state already reflects the result when this returns.
    */
-  public tryClickSkipButton(detection: AdDetectionResult): boolean {
+  public requestSkip(detection: AdDetectionResult): boolean {
     const btn = detection.skipButtonElement;
     if (!btn) return false;
 
@@ -60,13 +60,9 @@ export class PlayerController {
       return false;
     }
 
-    try {
-      btn.click();
-      this.onEvent?.({ type: "SKIP_CLICKED" });
-      return true;
-    } catch {
-      return false;
-    }
+    this.onEvent?.({ type: "SKIP_REQUESTED" });
+    return !this.playerElement.classList.contains("ad-showing") &&
+      !this.playerElement.classList.contains("ad-interrupting");
   }
 
   public muteAd(): void {

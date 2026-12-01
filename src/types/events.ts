@@ -15,6 +15,7 @@ export type BlockerEvent =
   | { type: "TIMING_UPDATE"; session: any }
   | { type: "AD_POSSIBLE"; signals: string[] }
   | { type: "AD_CONFIRMED"; signals: string[] }
+  | { type: "SKIP_REQUESTED" }
   | { type: "SKIP_CLICKED" }
   | { type: "AD_ACCELERATED" }
   | { type: "AD_SEEKED" }

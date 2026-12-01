@@ -10,7 +10,7 @@ export class PlaybackStateMachine {
   private state: PlayerState = "CONTENT";
   private controller: PlayerController;
   private shortLivedTimer: ReturnType<typeof setInterval> | null = null;
-  private postClickVerifyTimer: ReturnType<typeof setTimeout> | null = null;
+  private postSkipVerifyTimer: ReturnType<typeof setTimeout> | null = null;
   private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
   private observer: MutationObserver | null = null;
   private adMedia: { video: HTMLVideoElement; source: string; duration: number } | null = null;
@@ -131,10 +131,10 @@ export class PlaybackStateMachine {
     }
     this.controller.muteAd();
 
-    if (this.postClickVerifyTimer !== null) return;
+    if (this.postSkipVerifyTimer !== null) return;
 
-    if (this.controller.tryClickSkipButton(detection)) {
-      this.schedulePostClickVerification();
+    if (this.controller.requestSkip(detection)) {
+      this.schedulePostSkipVerification();
       return;
     }
 
@@ -142,11 +142,11 @@ export class PlaybackStateMachine {
     this.controller.trySeekToEndOfAd(detection);
   }
 
-  private schedulePostClickVerification(): void {
-    if (this.postClickVerifyTimer !== null) return;
+  private schedulePostSkipVerification(): void {
+    if (this.postSkipVerifyTimer !== null) return;
 
-    this.postClickVerifyTimer = setTimeout(() => {
-      this.postClickVerifyTimer = null;
+    this.postSkipVerifyTimer = setTimeout(() => {
+      this.postSkipVerifyTimer = null;
 
       if (this.state !== "CONFIRMED_AD") return;
 
@@ -164,7 +164,7 @@ export class PlaybackStateMachine {
    * milliseconds later. Keeping RECOVERING shielded avoids exposing that card.
    */
   private beginRecoveryVerification(): void {
-    this.clearPostClickVerification();
+    this.clearPostSkipVerification();
     this.transitionTo("RECOVERING");
     this.scheduleRecoveryTimer();
   }
@@ -191,7 +191,7 @@ export class PlaybackStateMachine {
 
   private completeRecovery(): void {
     this.stopShortLivedTimer();
-    this.clearPostClickVerification();
+    this.clearPostSkipVerification();
     this.cancelRecoveryTimer();
     this.adMedia = null;
 
@@ -222,10 +222,10 @@ export class PlaybackStateMachine {
     }, 100);
   }
 
-  private clearPostClickVerification(): void {
-    if (this.postClickVerifyTimer !== null) {
-      clearTimeout(this.postClickVerifyTimer);
-      this.postClickVerifyTimer = null;
+  private clearPostSkipVerification(): void {
+    if (this.postSkipVerifyTimer !== null) {
+      clearTimeout(this.postSkipVerifyTimer);
+      this.postSkipVerifyTimer = null;
     }
   }
 
@@ -271,14 +271,14 @@ export class PlaybackStateMachine {
       this.observer = null;
     }
     this.stopShortLivedTimer();
-    this.clearPostClickVerification();
+    this.clearPostSkipVerification();
     this.cancelRecoveryTimer();
   }
 
   public resetForNavigation(): void {
     this.adMedia = null;
     this.stopShortLivedTimer();
-    this.clearPostClickVerification();
+    this.clearPostSkipVerification();
     this.cancelRecoveryTimer();
 
     if (this.state === "CONFIRMED_AD" || this.state === "RECOVERING") {

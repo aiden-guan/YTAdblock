@@ -10,6 +10,7 @@ import { getPageVideoId } from "./playback-scope";
 import { PrerollHandoff } from "./preroll-handoff";
 import { isRequestedContent, retryBufferedPlayback, type WatchPlayer } from "./delay/player-delay";
 import { globalPrerollShield, isPlayerCurrentlyAdvertising } from "./preroll-shield";
+import { globalAdSkipper } from "./ad-skip";
 import type { BlockerEvent } from "../types/events";
 
 (function initMainWorld() {
@@ -66,6 +67,7 @@ import type { BlockerEvent } from "../types/events";
   window.addEventListener("yt-navigate-start", () => {
     source.resetPlayback();
     resetHandoff();
+    globalAdSkipper.reset();
     globalPlaybackTiming.finalizeSession();
     if (enabled) globalPrerollShield.preArmNavigation();
   });
@@ -76,6 +78,10 @@ import type { BlockerEvent } from "../types/events";
 
   window.addEventListener(FALLBACK_EVENT, ((event: CustomEvent<BlockerEvent>) => {
     if (!enabled || window.location.pathname !== "/watch") return;
+    if (event.detail?.type === "SKIP_REQUESTED") {
+      if (globalAdSkipper.skipOfferedAd()) emitMainEvent({ type: "SKIP_CLICKED" });
+      return;
+    }
     const videoId = getPageVideoId(window.location);
     if (event.detail?.type === "AD_CONFIRMED" && videoId && videoId !== playingVideoId) {
       globalPrerollShield.armDetectedPreroll(videoId);

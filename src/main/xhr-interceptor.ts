@@ -4,6 +4,7 @@ import { globalPlaybackTiming } from "./playback-timing";
 import { globalAlternatePlayer } from "./alternate-player/alternate-player";
 import type { BlockerEvent } from "../types/events";
 import { getResponseVideoId, type CapturePlaybackGuard } from "./playback-scope";
+import { globalAdSkipper } from "./ad-skip";
 
 export type XhrEventCallback = (event: BlockerEvent) => void;
 
@@ -78,6 +79,7 @@ export function installXhrInterceptor(
             }
 
             if (!parsed) return;
+            globalAdSkipper.observeResponse(parsed);
 
             const resolvedVideoId = getResponseVideoId(parsed) ?? videoId;
             if (isCurrentPlayback) {

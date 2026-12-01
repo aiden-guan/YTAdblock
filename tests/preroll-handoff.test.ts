@@ -48,7 +48,23 @@ describe("native preroll handoff", () => {
     handoff.cancel();
     vi.useRealTimers();
     document.body.replaceChildren();
+    setVisibility("visible", false);
   });
+
+  function setVisibility(state: DocumentVisibilityState, notify = true): void {
+    Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+    if (notify) document.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  function addVideo(props: Record<string, unknown>): HTMLVideoElement {
+    const video = document.createElement("video");
+    Object.defineProperty(video, "HAVE_CURRENT_DATA", { value: 2 });
+    for (const [key, value] of Object.entries(props)) {
+      Object.defineProperty(video, key, { value, configurable: true });
+    }
+    document.querySelector("#movie_player")!.appendChild(video);
+    return video;
+  }
 
   it("passes a complete clean session to the native player and confirms the first content playback", async () => {
     await handoff.prepare(videoId, "initial");
@@ -140,6 +156,128 @@ describe("native preroll handoff", () => {
     vi.advanceTimersByTime(300);
     expect(loadVideoByPlayerVars).toHaveBeenCalledOnce();
     expect(loadVideoByPlayerVars.mock.lastCall?.[0].raw_player_response).toBe(candidate.response);
+  });
+
+  it("waits for a cold player to start its preroll after the candidate is ready", async () => {
+    const player = document.querySelector("#movie_player")!;
+    player.classList.remove("ad-showing");
+    await handoff.prepare(videoId, "initial");
+    vi.advanceTimersByTime(3_000);
+    expect(loadVideoByPlayerVars).not.toHaveBeenCalled();
+
+    player.classList.add("ad-showing");
+    vi.advanceTimersByTime(25);
+    expect(loadVideoByPlayerVars).toHaveBeenCalledOnce();
+    expect(loadVideoByPlayerVars.mock.lastCall?.[0].raw_player_response).toBe(candidate.response);
+  });
+
+  it("holds the candidate while the tab loads in the background", async () => {
+    setVisibility("hidden");
+    await handoff.prepare(videoId, "initial");
+    vi.advanceTimersByTime(30_000);
+    expect(loadVideoByPlayerVars).not.toHaveBeenCalled();
+
+    setVisibility("visible");
+    expect(loadVideoByPlayerVars).toHaveBeenCalledOnce();
+    expect(loadVideoByPlayerVars.mock.lastCall?.[0].raw_player_response).toBe(candidate.response);
+  });
+
+  it("times the candidate's startup only while the tab is visible", async () => {
+    await handoff.prepare(videoId, "initial");
+    expect(loadVideoByPlayerVars).toHaveBeenCalledOnce();
+
+    setVisibility("hidden");
+    vi.advanceTimersByTime(5_000);
+    expect(loadVideoByPlayerVars).toHaveBeenCalledOnce();
+    expect(handoff.isSwitching()).toBe(true);
+
+    setVisibility("visible");
+    vi.advanceTimersByTime(1_599);
+    expect(loadVideoByPlayerVars).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(1);
+    expect(loadVideoByPlayerVars).toHaveBeenCalledTimes(2);
+    expect(loadVideoByPlayerVars.mock.lastCall?.[0].raw_player_response).toBe(original);
+  });
+
+  it("keeps a viewer's pause and switches if the preroll resumes", async () => {
+    getPlayerState.mockReturnValue(2);
+    await handoff.prepare(videoId, "initial");
+    vi.advanceTimersByTime(1_000);
+    expect(loadVideoByPlayerVars).not.toHaveBeenCalled();
+
+    getPlayerState.mockReturnValue(1);
+    vi.advanceTimersByTime(25);
+    expect(loadVideoByPlayerVars).toHaveBeenCalledOnce();
+  });
+
+  it("stops waiting once the requested video plays natively", async () => {
+    const player = document.querySelector("#movie_player")!;
+    player.classList.remove("ad-showing");
+    Object.assign(player, { getVideoData: () => ({ video_id: videoId }), getAdState: () => -1 });
+    getPlayerState.mockReturnValue(1);
+    const video = addVideo({
+      duration: Number(original.videoDetails.lengthSeconds),
+      paused: false,
+      seeking: false,
+      readyState: 4
+    });
+    await handoff.prepare(videoId, "player");
+    vi.advanceTimersByTime(100);
+
+    // A later rebuffer belongs to the viewer's playback, not to the preroll.
+    getPlayerState.mockReturnValue(3);
+    Object.defineProperty(video, "readyState", { value: 1 });
+    vi.advanceTimersByTime(2_000);
+    expect(loadVideoByPlayerVars).not.toHaveBeenCalled();
+  });
+
+  it("stops waiting when native playback progresses even if the reported duration differs", async () => {
+    const player = document.querySelector("#movie_player")!;
+    player.classList.remove("ad-showing");
+    Object.assign(player, { getVideoData: () => ({ video_id: videoId }), getAdState: () => -1 });
+    getPlayerState.mockReturnValue(1);
+    const video = addVideo({ duration: 9_999, currentTime: 4, paused: false, seeking: false, readyState: 4 });
+    await handoff.prepare(videoId, "player");
+    vi.advanceTimersByTime(100);
+
+    getPlayerState.mockReturnValue(3);
+    Object.defineProperty(video, "readyState", { value: 1 });
+    vi.advanceTimersByTime(2_000);
+    expect(loadVideoByPlayerVars).not.toHaveBeenCalled();
+  });
+
+  it("keeps the candidate when YouTube drops a share parameter from the URL", async () => {
+    const player = document.querySelector("#movie_player")!;
+    player.classList.remove("ad-showing");
+    testWindow.location.search = `?v=${videoId}&feature=shared&si=abc`;
+    await handoff.prepare(videoId, "initial");
+
+    testWindow.location.search = `?v=${videoId}`;
+    player.classList.add("ad-showing");
+    vi.advanceTimersByTime(25);
+    expect(loadVideoByPlayerVars).toHaveBeenCalledOnce();
+  });
+
+  it("drops the candidate when the page moves to another video", async () => {
+    const player = document.querySelector("#movie_player")!;
+    player.classList.remove("ad-showing");
+    await handoff.prepare(videoId, "initial");
+
+    testWindow.location.search = "?v=otherVideo1";
+    player.classList.add("ad-showing");
+    vi.advanceTimersByTime(1_000);
+    expect(loadVideoByPlayerVars).not.toHaveBeenCalled();
+  });
+
+  it("gives up after the visible handoff window", async () => {
+    const player = document.querySelector("#movie_player")!;
+    player.classList.remove("ad-showing");
+    await handoff.prepare(videoId, "initial");
+    vi.advanceTimersByTime(20_100);
+
+    player.classList.add("ad-showing");
+    vi.advanceTimersByTime(1_000);
+    expect(loadVideoByPlayerVars).not.toHaveBeenCalled();
   });
 
   it("leaves a timestamped link or a paused player in its original session", async () => {

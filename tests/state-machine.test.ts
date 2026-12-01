@@ -95,12 +95,36 @@ describe("PlaybackStateMachine", () => {
     sm.update();
 
     expect(sm.getState()).toBe("CONFIRMED_AD");
-    expect(clickSpy).toHaveBeenCalled();
+    // An untrusted click is rejected and reported by YouTube; ask the page script instead.
+    expect(clickSpy).not.toHaveBeenCalled();
     expect(emittedEvents).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ type: "AD_CONFIRMED" }),
-        expect.objectContaining({ type: "SKIP_CLICKED" })
+        expect.objectContaining({ type: "SKIP_REQUESTED" })
       ])
+    );
+  });
+
+  it("leaves media alone when the page script takes the offered skip", () => {
+    const sm = new PlaybackStateMachine(playerEl, (ev) => {
+      emittedEvents.push(ev);
+      // The MAIN-world handler runs synchronously inside the event dispatch.
+      if (ev.type === "SKIP_REQUESTED") playerEl.classList.remove("ad-showing");
+    });
+
+    playerEl.classList.add("ad-showing");
+    const skipBtn = document.createElement("button");
+    skipBtn.className = "ytp-skip-ad-button";
+    Object.defineProperty(skipBtn, "offsetWidth", { value: 80 });
+    Object.defineProperty(skipBtn, "offsetHeight", { value: 30 });
+    playerEl.appendChild(skipBtn);
+
+    sm.update();
+
+    expect(videoEl.playbackRate).toBe(1.5);
+    expect(videoEl.currentTime).toBe(10);
+    expect(emittedEvents).toEqual(
+      expect.arrayContaining([expect.objectContaining({ type: "SKIP_REQUESTED" })])
     );
   });
 
@@ -128,7 +152,7 @@ describe("PlaybackStateMachine", () => {
     expect(videoEl.currentTime).toBeCloseTo(59.85, 2);
   });
 
-  it("falls back to media completion when a synthetic skip click is ignored", () => {
+  it("falls back to media completion when the skip request does not end the ad", () => {
     const sm = new PlaybackStateMachine(
       playerEl,
       (ev) => emittedEvents.push(ev),
@@ -142,23 +166,15 @@ describe("PlaybackStateMachine", () => {
     Object.defineProperty(skipBtn, "offsetWidth", { value: 80 });
     Object.defineProperty(skipBtn, "offsetHeight", { value: 30 });
 
-    // The DOM click fires, but the player remains in ad-showing — matching
-    // YouTube rejecting/ignoring a synthetic skip action.
-    const clickSpy = vi.fn();
-    skipBtn.onclick = clickSpy;
+    // No page script answers here, so the player stays in ad-showing.
     playerEl.appendChild(skipBtn);
 
     sm.update();
 
-    expect(clickSpy).toHaveBeenCalledTimes(1);
-    expect(videoEl.currentTime).toBe(10);
-
-    vi.advanceTimersByTime(80);
-
     expect(videoEl.currentTime).toBeCloseTo(59.85, 2);
     expect(emittedEvents).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ type: "SKIP_CLICKED" }),
+        expect.objectContaining({ type: "SKIP_REQUESTED" }),
         expect.objectContaining({ type: "AD_SEEKED" })
       ])
     );
